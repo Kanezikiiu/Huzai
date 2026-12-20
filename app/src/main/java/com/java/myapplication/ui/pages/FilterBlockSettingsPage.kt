@@ -69,6 +69,8 @@ import com.java.myapplication.ui.components.LiquidBackButton
 import com.java.myapplication.ui.components.SecondaryPage
 import com.java.myapplication.ui.components.huzaiFieldColors
 import com.java.myapplication.ui.components.tabSwipeSwitch
+import com.java.myapplication.ui.components.TabSlideContent
+import com.java.myapplication.ui.components.rememberTabSwipeState
 import com.java.myapplication.ui.components.tapGuard
 import com.java.myapplication.ui.glass.LiquidButton
 import com.java.myapplication.ui.glass.buttonBorder
@@ -198,6 +200,7 @@ fun FilterBlockSettingsPage(
 
     // ---------- 二级 Tab：0 = 关键词过滤，1 = 黑名单 ----------
     var tab by remember { mutableIntStateOf(0) }
+    val filterTabSwipeState = rememberTabSwipeState()
 
     Box(
         Modifier
@@ -237,9 +240,16 @@ fun FilterBlockSettingsPage(
                     .tabSwipeSwitch(
                         onPrevious = { if (tab > 0) tab-- },
                         onNext = { if (tab < 1) tab++ },
+                        state = filterTabSwipeState,
                     ),
             ) {
-                if (tab == 0) {
+                TabSlideContent(
+                    targetState = tab,
+                    tabIndex = { it },
+                    swipeState = filterTabSwipeState,
+                    pageStates = listOf(0, 1),
+                ) { tabValue ->
+                if (tabValue == 0) {
                     // ① 关键词过滤
                     LazyColumn(
                         modifier = Modifier.fillMaxSize().imePadding(),
@@ -404,6 +414,7 @@ fun FilterBlockSettingsPage(
                             )
                         }
                     }
+                }
                 }
             }
         }

@@ -102,45 +102,83 @@ fun HomePage(modifier: Modifier = Modifier) {
     // 自增过，热帖下拉刷新走的是 load(refresh=true)，**从不动 refreshVersion** →
     // resetKey 不变 → 回顶 effect 不重启 → 刷新后停在原位（真机反馈的"有时不回顶"）。
     var hotRefreshTick by remember { mutableIntStateOf(0) }
+    // 1.380：热帖来源版块设置（未自定义=全部 10 个池子版块，行为不变）
+    val hotBoardsVersion = HupuPrefs.hotBoardsVersion
+    // 代次：切换来源 / 新一轮加载时自增；旧请求返回发现代次不符就丢弃，
+    // 避免「在设置页换了版块，旧版块的慢请求回来把新列表覆盖掉」
+    var hotLoadGen by remember { mutableIntStateOf(0) }
+    var appliedHotBoardsVersion by remember { mutableIntStateOf(hotBoardsVersion) }
 
     suspend fun load(refresh: Boolean = false) {
+        val gen = ++hotLoadGen
+        // 每次现读 prefs：保证拿到的就是此刻生效的来源池（不依赖旧闭包）
+        val pool = HupuPrefs.effectiveHotBoards(HupuBoardRotation.POOL)
+        val customBoards = HupuPrefs.hasCustomHotBoards()
         if (refresh) refreshing = true else loading = true
         failed = false
-        // 1.332：随机抽 3 个板块（含首页）并行抓取。
+        hotLoadingMore = false
+        // 1.332/1.380：从候选池随机抽 3 个（不足 3 个则全取）并行抓取。
         // 失败重试：整体为空时退避重试 2 次（沿用旧的容错策略，避免冷启动一次失败就永久失败态）。
-        var picked = HupuBoardRotation.draw(lastPickedBoards, HupuBoardRotation.HEAD_SIZE)
+        var picked = HupuBoardRotation.draw(pool, lastPickedBoards, HupuBoardRotation.HEAD_SIZE)
         lastPickedBoards = picked
         usedBoards.clear()
         usedBoards.addAll(picked)
         var threads = repo.boardPages(picked)
+        if (gen != hotLoadGen) return
         var tries = 0
         while (threads.isEmpty() && tries < 2) {
             tries++
             kotlinx.coroutines.delay(600L * tries)
-            picked = HupuBoardRotation.draw(lastPickedBoards, HupuBoardRotation.HEAD_SIZE)
+            if (gen != hotLoadGen) return
+            picked = HupuBoardRotation.draw(pool, lastPickedBoards, HupuBoardRotation.HEAD_SIZE)
             lastPickedBoards = picked
+            // 重试抽到的板块同步进 usedBoards（之前漏了这步，上滑续页可能重复拉到重试时的板块）
+            usedBoards.clear()
+            usedBoards.addAll(picked)
             threads = repo.boardPages(picked)
+            if (gen != hotLoadGen) return
         }
         if (threads.isNotEmpty()) {
             hotThreads = threads
-            hotHasMore = true
+            // 1.380：候选池已全部拉完（勾选 ≤3 个时首屏就覆盖了整个池子）→ 没有更多可补的板块，
+            // 直接置为没有更多，避免滑到底再必然重复请求一轮同一批板块。
+            hotHasMore = pool.size > picked.size
             if (refresh) hotRefreshTick++
             loading = false
             refreshing = false
             return
         }
-        // 兜底：全部板块都抓失败（断网等）→ 回退到单页热帖，保证不空屏
-        val f = repo.board(refresh = refresh)
-        if (f != null) {
-            hotThreads = f.threads
-            hotTopics = f.hotTopics
-            hotHasMore = false
+        // 1.380：兜底分开 ——
+        //  · 未自定义来源（默认全部池子）：保留原兜底（回退单页热帖，尽量不空屏）；
+        //  · 已自定义指定版块：绝不回退到步行街 /all-gambia（会混入用户没勾的版块），直接失败重试页。
+        if (!customBoards) {
+            val f = repo.board(refresh = refresh)
+            if (gen != hotLoadGen) return
+            if (f != null) {
+                hotThreads = f.threads
+                hotTopics = f.hotTopics
+                hotHasMore = false
+            }
+            failed = f == null
+        } else {
+            failed = true
         }
-        failed = f == null
         loading = false
         refreshing = false
     }
     LaunchedEffect(Unit) { load() }
+    // 1.380：来源版块设置变化 → 清空旧来源的列表与轮换状态，按新来源从头加载
+    //（HomePage 四个大页面常驻组合，在设置页改完这里就会自动拉好；回首页不会残留旧版块）
+    LaunchedEffect(hotBoardsVersion) {
+        if (hotBoardsVersion == appliedHotBoardsVersion) return@LaunchedEffect
+        appliedHotBoardsVersion = hotBoardsVersion
+        hotThreads = emptyList()
+        lastPickedBoards = emptyList()
+        usedBoards.clear()
+        hotHasMore = true
+        hotLoadingMore = false
+        load()
+    }
 
     // 1.332：频道横滑条的数据（官方「热门话题」）只在首页板块被抽到时顺带取一次。
     // 以前是「冷启动单独补一页 260KB 的版块页」——现在抽到 `/` 时它自带 hotTopics，
@@ -162,9 +200,14 @@ fun HomePage(modifier: Modifier = Modifier) {
     fun loadMoreHot() {
         if (hotLoadingMore || !hotHasMore) return
         hotLoadingMore = true
+        val gen = hotLoadGen
+        // 1.380：续页只在当前勾选的来源池里抽（池子用完后在同一池内重洗，不抽池外版块）
+        val pool = HupuPrefs.effectiveHotBoards(HupuBoardRotation.POOL)
         scope.launch {
-            val picked = HupuBoardRotation.drawUnused(usedBoards, HupuBoardRotation.MORE_SIZE)
+            val picked = HupuBoardRotation.drawUnused(pool, usedBoards, HupuBoardRotation.MORE_SIZE)
             val more = repo.boardPages(picked)
+            // 加载期间来源切换 / 触发了新一轮加载 → 丢弃这批旧结果
+            if (gen != hotLoadGen) return@launch
             val before = hotThreads.size
             val merged = (hotThreads + more).distinctBy { it.tid }
             hotThreads = merged
@@ -254,6 +297,8 @@ private fun FeedContent(
     var forceRefresh by remember { mutableStateOf(false) }
     var refreshTick by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
+    // 1.370: 拖动时邻页一露头就预加载 → 记下发过预加载的 url，防重复
+    val preloadingTopics = remember { mutableSetOf<String>() }
 
     // ---------- 帖子详情 ----------
     // 1.365：detailHost 由 HomePage 传入（overlay 渲染在 HomePage 层）
@@ -285,6 +330,12 @@ private fun FeedContent(
 
     val currentSort = if (selected == "hot") null else selectedSort
     val feedKey = if (selected == "hot") "hot" else "$selected#${currentSort ?: selected}"
+    /**
+     * 1.373: 「先过场、后加载」—— 最近一次**过场落定**的 feed key（TabSlideContent.onSettled 写入）。
+     * 加载 effect 以它为 key：点击远处未缓存话题时，260ms 过场期间这里仍是旧 key → 不发请求，目标页只画骨架；
+     * 过场走完 key 变化 → 才开始加载。已缓存/已预载的话题则直接命中缓存，不等。
+     */
+    var settledFeedKey by remember { mutableStateOf(feedKey) }
 
     /**
      * 1.2xx：记录每个话题「离开时」生效的 feed key，供 Crossfade 的**退场层**沿用。
@@ -383,10 +434,16 @@ private fun FeedContent(
     // 之前是在 LaunchedEffect 里置位（effect 在首帧之后才跑），于是切到热帖时会先画出一帧
     // 真实内容（热帖带图，非常显眼）→ 下一帧才变骨架 → 再变内容，看起来"闪两下"。
     // 现在：跨形态切换时，本帧的初始状态就是"骨架"，effect 只负责 180ms 后把它关掉。
+    // 1.368: 顶部 Tab 左右滑动手势 + TabSlideContent 共用的「跟手」拖动状态
+    val tabSwipeState = rememberTabSwipeState()
     val isHotNow = selected == "hot"
     var lastShownHot by remember { mutableStateOf(isHotNow) }
     val crossFormNow = lastShownHot != isHotNow
-    val switchMaskingState = remember(selected) { mutableStateOf(crossFormNow) }
+    // 1.370: 拖拽松手换页（dragCommitTarget 非空）时不再打 180ms 骨架遮罩 —— 邻页已经提前加载好了，
+    // 再闪一下骨架就成「松手后又加载」了。点击 Tab 的切换仍然照旧遮罩。
+    val switchMaskingState = remember(selected) {
+        mutableStateOf(crossFormNow && tabSwipeState.dragCommitTarget == null)
+    }
     LaunchedEffect(selected) {
         if (switchMaskingState.value) {
             delay(180)
@@ -396,7 +453,8 @@ private fun FeedContent(
     }
 
     // 话题首屏加载：有缓存直接显示，无缓存才进加载态（下拉刷新时绕过缓存）
-    LaunchedEffect(feedKey, refreshTick) {
+    // 1.373: key 用 settledFeedKey（过场落定后的 feedKey）→ 点击远处未缓存话题先播完过场、再发请求
+    LaunchedEffect(settledFeedKey, refreshTick) {
         if (selected == "hot") {
             loadingTopic = null
             return@LaunchedEffect
@@ -407,6 +465,8 @@ private fun FeedContent(
             loadingTopic = null
             return@LaunchedEffect
         }
+        // 1.370: 拖动时已经为这个频道发过预加载 → 等它落到 feedStates 即可，不重复发请求
+        if (!force && preloadingTopics.contains(selected)) return@LaunchedEffect
         loadingTopic = selected
         val p = repo.topicPage(currentSort ?: selected, refresh = force)
         if (p != null) {
@@ -423,6 +483,9 @@ private fun FeedContent(
                 HupuPrefs.saveTopicSortTabs(selected, p.sortTabs)
                 if (loadingTopic == selected) loadingTopic = null
                 selectedSort = want // 键变化会重新触发本 effect → 加载目标排序
+                // 1.373: 这是服务器分类自动选出的默认排序（不是用户点击切换）→ 直接落定，
+                // 不等 TabSlideContent 的淡入淡出过场，目标排序马上开始加载
+                settledFeedKey = "$selected#$want"
                 return@LaunchedEffect
             }
             feedStates[feedKey] = TopicFeedState(
@@ -439,23 +502,24 @@ private fun FeedContent(
         if (loadingTopic == selected) loadingTopic = null
     }
 
-    fun loadMore() {
-        val state = feedStates[feedKey] ?: return
+    fun loadMore(loadSel: String = selected, loadSort: String? = currentSort) {
+        val key = if (loadSel == "hot") "hot" else "$loadSel#${loadSort ?: loadSel}"
+        val state = feedStates[key] ?: return
         if (state.loadingMore || state.page >= state.totalPages || state.threads.isEmpty()) return
-        feedStates[feedKey] = state.copy(loadingMore = true)
+        feedStates[key] = state.copy(loadingMore = true)
         scope.launch {
-            val p = repo.topicPage(currentSort ?: selected, page = state.page + 1)
-            val cur = feedStates[feedKey]
+            val p = repo.topicPage(loadSort ?: loadSel, page = state.page + 1)
+            val cur = feedStates[key]
             if (p != null && cur != null) {
                 val merged = (cur.threads + p.threads).distinctBy { it.tid }
-                feedStates[feedKey] = cur.copy(
+                feedStates[key] = cur.copy(
                     threads = merged,
                     page = p.page,
                     totalPages = p.totalPages,
                     loadingMore = false,
                 )
             } else if (cur != null) {
-                feedStates[feedKey] = cur.copy(loadingMore = false)
+                feedStates[key] = cur.copy(loadingMore = false)
             }
         }
     }
@@ -463,6 +527,50 @@ private fun FeedContent(
     fun forceReload() {
         forceRefresh = true
         refreshTick++
+    }
+
+    /**
+     * 1.370: 左右拖动时邻页一露头就预加载（不等松手/换页）。
+     * 逻辑对齐上面的 LaunchedEffect：有 topicSorts 就按默认排序拉；没有就先用 url 拉一页
+     * 拿到 sortTabs，再按默认排序把目标那页也拉好（全程不落地未排序的那份）。
+     */
+    fun preloadTopic(url: String) {
+        if (url == "hot") return
+        val sort = pickTopicSortKey(topicSorts[url].orEmpty(), HupuPrefs.loadDefaultTopicSortTitle())
+        val key = if (sort == null) "$url#$url" else "$url#$sort"
+        if (feedStates.containsKey(key) || !preloadingTopics.add(url)) return
+        scope.launch {
+            try {
+                val p = repo.topicPage(sort ?: url)
+                if (p != null) {
+                    topicSorts[url] = p.sortTabs
+                    HupuPrefs.saveTopicSortTabs(url, p.sortTabs)
+                    if (sort == null) {
+                        val want = pickTopicSortKey(p.sortTabs, HupuPrefs.loadDefaultTopicSortTitle())
+                        if (want != null) {
+                            val p2 = repo.topicPage(want)
+                            if (p2 != null) {
+                                feedStates["$url#$want"] = TopicFeedState(
+                                    threads = p2.threads,
+                                    page = p2.page,
+                                    totalPages = p2.totalPages,
+                                )
+                                topicSorts[url] = p2.sortTabs
+                                HupuPrefs.saveTopicSortTabs(url, p2.sortTabs)
+                            }
+                            return@launch
+                        }
+                    }
+                    feedStates[key] = TopicFeedState(
+                        threads = p.threads,
+                        page = p.page,
+                        totalPages = p.totalPages,
+                    )
+                }
+            } finally {
+                preloadingTopics.remove(url)
+            }
+        }
     }
 
     // 1.186: 顶部 Tab 左右滑动切换（仅本大页面内；顺序与横滑条一致：「热帖」+ 各话题）
@@ -478,7 +586,6 @@ private fun FeedContent(
         if (target == selected) return
         selectTopic(target)
     }
-
     Box(modifier.fillMaxSize()) {
     // 1.198：顶栏改为**浮空**（栏背景 = 官方 progressive blur），列表用「实测栏高」作顶部内边距
     // —— 条目滚到栏下不再被硬切一刀，而是越靠上越模糊、并渐隐入页面底色。
@@ -491,6 +598,7 @@ private fun FeedContent(
             .tabSwipeSwitch(
                 onPrevious = { swipeTab(-1) },
                 onNext = { swipeTab(1) },
+                state = tabSwipeState,
             ),
         // ---------- 顶栏（浮空；背景由骨架统一负责） ----------
         header = {
@@ -570,38 +678,61 @@ private fun FeedContent(
                 )
             },
         ) {
-            // 1.301：**同帧换画面**（对齐 NBA 数据页的手感，不做交叉淡入）
-            val sel = selected
-            val selKey = if (sel == "hot") "hot" else "$sel#${selectedSort ?: sel}"
-            when {
-                // 1.310：跨「热帖 ↔ 话题」的切换：先只画骨架（位移藏在这一帧里）
-                switchMaskingState.value -> SkeletonFeedCards(topPadding = topInset + FEED_TOP_GAP)
-                // 默认：全站热帖（70 条一次性，无分页）
-                sel == "hot" -> FeedList(
-                    threads = hotFiltered,
-                    useBigCards = true,
-                    canLoadMore = hotHasMore,
-                    loadingMore = hotLoadingMore,
-                    onLoadMore = { onLoadMoreHot() },
-                    resetKey = "hot-$refreshVersion-$hotResetTick-$hotRefreshTick",
-                    topInset = topInset + FEED_TOP_GAP,
-                    onOpenThread = { openThread(it) },
-                )
-                else -> {
-                    val state = feedStates[selKey]
-                    when {
-                        state == null -> SkeletonFeedCards(topPadding = topInset + FEED_TOP_GAP)
-                        state.threads.isEmpty() -> ErrorRetry { forceReload() }
-                        else -> FeedList(
-                            threads = state.threads,
-                            useBigCards = true,
-                            canLoadMore = state.page < state.totalPages,
-                            loadingMore = state.loadingMore,
-                            onLoadMore = { loadMore() },
-                            resetKey = "$selKey-$refreshVersion",
-                            topInset = topInset + FEED_TOP_GAP,
-                            onOpenThread = { openThread(it) },
-                        )
+            // 1.367: 顶部 Tab 切换改成「页面左移右移」过场（之前 when(selected) 同帧直切）。
+            // Tab 条仍即时高亮；内容区旧页与新页左右交接，方向由 Tab 下标决定。
+            TabSlideContent(
+                targetState = HomeFeedTabState(
+                    sel = selected,
+                    sort = if (selected == "hot") null else selectedSort,
+                ),
+                tabIndex = { st -> tabUrls.indexOf(st.sel).coerceAtLeast(0) },
+                swipeState = tabSwipeState,
+                pageStates = tabUrls.map { url ->
+                    HomeFeedTabState(
+                        sel = url,
+                        sort = if (url == "hot") null
+                        else pickTopicSortKey(topicSorts[url].orEmpty(), HupuPrefs.loadDefaultTopicSortTitle()),
+                    )
+                },
+                onNeighborVisible = { st -> if (st.sel != "hot") preloadTopic(st.sel) },
+                // 1.373: 过场落定后才允许加载（见 settledFeedKey 注释）
+                onSettled = { tab ->
+                    settledFeedKey = if (tab.sel == "hot") "hot" else "${tab.sel}#${tab.sort ?: tab.sel}"
+                },
+            ) { tab ->
+                val sel = tab.sel
+                val selKey = if (sel == "hot") "hot" else "$sel#${tab.sort ?: sel}"
+                when {
+                    // 1.310：跨「热帖 ↔ 话题」的切换：新页先只画骨架（布局高度差藏在过场里）
+                    tab.sel == selected && switchMaskingState.value ->
+                        SkeletonFeedCards(topPadding = topInset + FEED_TOP_GAP)
+                    // 默认：全站热帖（70 条一次性，无分页）
+                    sel == "hot" -> FeedList(
+                        threads = hotFiltered,
+                        useBigCards = true,
+                        canLoadMore = hotHasMore,
+                        loadingMore = hotLoadingMore,
+                        onLoadMore = { onLoadMoreHot() },
+                        resetKey = "hot-$refreshVersion-$hotResetTick-$hotRefreshTick",
+                        topInset = topInset + FEED_TOP_GAP,
+                        onOpenThread = { openThread(it) },
+                    )
+                    else -> {
+                        val state = feedStates[selKey]
+                        when {
+                            state == null -> SkeletonFeedCards(topPadding = topInset + FEED_TOP_GAP)
+                            state.threads.isEmpty() -> ErrorRetry { forceReload() }
+                            else -> FeedList(
+                                threads = state.threads,
+                                useBigCards = true,
+                                canLoadMore = state.page < state.totalPages,
+                                loadingMore = state.loadingMore,
+                                onLoadMore = { loadMore(tab.sel, tab.sort) },
+                                resetKey = "$selKey-$refreshVersion",
+                                topInset = topInset + FEED_TOP_GAP,
+                                onOpenThread = { openThread(it) },
+                            )
+                        }
                     }
                 }
             }
@@ -622,6 +753,9 @@ private fun FeedContent(
 // 二级 tab 自身底部呼吸是 6dp（SortBar 的 bottomPad）——
 // 所以列表再补 4dp，两段间距刚好都是 10dp，视觉上不再头重脚轻。
 private val FEED_TOP_GAP = 3.dp
+
+/** 首页顶部 Tab（热帖 / 话题频道）切换过场的状态：频道选中的 url + 该频道的排序 url。 */
+private data class HomeFeedTabState(val sel: String, val sort: String?)
 
 
 /** 话题横滑条（固定）：单选切换，选中 chip 主题色高亮 */

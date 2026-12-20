@@ -93,8 +93,11 @@ import com.java.myapplication.data.HupuSearchItem
 import com.java.myapplication.data.HupuTopicInfo
 import com.java.myapplication.data.SEARCH_SORTS
 import com.java.myapplication.ui.components.Chip
+import com.java.myapplication.ui.components.TabSlideContent
 import com.java.myapplication.ui.components.chipGlassFill
 import com.java.myapplication.ui.components.chipGlassBorder
+import com.java.myapplication.ui.components.rememberTabSwipeState
+import com.java.myapplication.ui.components.tabSwipeSwitch
 import com.java.myapplication.ui.components.ErrorRetry
 import com.java.myapplication.ui.components.HuzaiHalfSheet
 import com.java.myapplication.ui.components.SecondaryPage
@@ -152,13 +155,16 @@ fun SearchPage(
         }
     }
 
-    var results by remember { mutableStateOf<List<HupuSearchItem>>(emptyList()) }
-    var page by remember { mutableIntStateOf(1) }
-    var totalPages by remember { mutableIntStateOf(0) }
-    var loading by remember { mutableStateOf(false) }      // 首次/换条件加载
-    var loadingMore by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
+    // 1.383：排序切换过场 + 左右滑动切换排序
+    // · sortby = 目标排序（chip 高亮 / TabSlideContent targetState），切换排序时**不清结果**：
+    //   旧页拿自己缓存的那份结果退场，新页未加载先显示加载态；
+    // · 过场落定（或拖动补完立即落定）后 onSettled 再发第 1 页请求 —— 同首页/评分「先过场、后加载」；
+    // · sortResults 按排序 key 各缓存一份，切回已看过的排序直接显示，不重复请求；
+    // · searchGen = 新查询 / 换专区代次：旧条件在途请求回来发现代次不符直接丢弃。
+    var sortResults by remember { mutableStateOf<Map<String, SearchSortResult>>(emptyMap()) }
+    var searchGen by remember { mutableIntStateOf(0) }
     var searched by remember { mutableStateOf(false) }     // 是否至少搜过一次（区分初始态）
+    val searchSwipeState = rememberTabSwipeState()
     // 1.191: 「清空搜索历史」确认弹窗状态（从 HistoryPanel 上提到页面级——
     // 弹窗必须画在页面根 Box 里内容层之后的兄弟位置，毛玻璃才采得到页面像素）
     var clearHistoryAsk by remember { mutableStateOf(false) }
@@ -213,6 +219,31 @@ fun SearchPage(
         }
     }
 
+    /** 1.383：按指定排序拉第 1 页（仅当该排序还没有缓存/正在加载时；force 用于失败重试） */
+    fun loadSortFirstPage(sortKey: String, force: Boolean = false) {
+        val q = activeQuery ?: return
+        val existing = sortResults[sortKey]
+        if (!force && existing != null && (existing.loading || existing.loaded || existing.failed)) return
+        val gen = searchGen
+        sortResults = sortResults + (sortKey to SearchSortResult(loading = true))
+        scope.launch {
+            val p = repo.search(q, topicId, sortKey, 1)
+            // 查询/专区已换 → 旧条件的结果直接丢弃
+            if (gen != searchGen) return@launch
+            val next = if (p != null) {
+                SearchSortResult(
+                    items = p.items,
+                    page = p.page,
+                    totalPages = p.totalPages,
+                    loaded = true,
+                )
+            } else {
+                SearchSortResult(loaded = true, failed = true)
+            }
+            sortResults = sortResults + (sortKey to next)
+        }
+    }
+
     fun submit(q: String) {
         val qq = q.trim()
         if (qq.isEmpty()) return
@@ -220,41 +251,51 @@ fun SearchPage(
         activeQuery = qq
         searched = true
         HupuPrefs.addSearchHistory(qq)
-        page = 1
-        results = emptyList()
-        loading = true
-        failed = false
-        scope.launch {
-            val p = repo.search(qq, topicId, sortby, 1)
-            if (p != null) {
-                results = p.items
-                totalPages = p.totalPages
-                page = p.page
-            } else failed = true
-            loading = false
-        }
+        searchGen++
+        sortResults = emptyMap()
+        // 新查询/换专区：沿用当前选中的排序，立即加载（不是切换排序，无需等过场）
+        loadSortFirstPage(sortby)
     }
 
-    fun loadMore() {
+    fun loadMore(sortKey: String) {
         val q = activeQuery ?: return
-        if (loadingMore || loading || failed) return
-        if (page >= totalPages) return
-        loadingMore = true
+        val cur = sortResults[sortKey] ?: return
+        if (cur.loadingMore || cur.loading || cur.failed || !cur.loaded) return
+        if (cur.page >= cur.totalPages) return
+        val gen = searchGen
+        sortResults = sortResults + (sortKey to cur.copy(loadingMore = true))
         scope.launch {
-            val p = repo.search(q, topicId, sortby, page + 1)
-            if (p != null) {
-                results = (results + p.items).distinctBy { it.tid }
-                totalPages = p.totalPages
-                page = p.page
+            val p = repo.search(q, topicId, sortKey, cur.page + 1)
+            if (gen != searchGen) return@launch
+            val latest = sortResults[sortKey] ?: return@launch
+            val next = if (p != null) {
+                latest.copy(
+                    items = (latest.items + p.items).distinctBy { it.tid },
+                    page = p.page,
+                    totalPages = p.totalPages,
+                    loadingMore = false,
+                )
+            } else {
+                latest.copy(loadingMore = false)
             }
-            loadingMore = false
+            sortResults = sortResults + (sortKey to next)
         }
     }
 
     fun changeSort(newSort: String) {
+        // 1.383：只改目标（chip 高亮 + 过场方向）；结果加载交给 TabSlideContent 的 onSettled
         if (sortby == newSort || activeQuery == null) return
         sortby = newSort
-        submit(activeQuery!!)
+    }
+
+    /** 1.383：搜索结果左右滑动切换排序（沿 SEARCH_SORTS 顺序，到头不越界） */
+    fun swipeSort(delta: Int) {
+        if (activeQuery == null) return
+        val cur = SEARCH_SORTS.indexOfFirst { it.key == sortby }
+        if (cur < 0) return
+        val ni = cur + delta
+        if (ni !in SEARCH_SORTS.indices) return
+        changeSort(SEARCH_SORTS[ni].key)
     }
 
     /** 切换专区筛选（null=所有专区），立即重搜第 1 页 */
@@ -263,10 +304,6 @@ fun SearchPage(
         val cur = activeQuery ?: return
         topicId = newTopicId
         submit(cur)
-    }
-
-    fun retrySearch() {
-        activeQuery?.let { submit(it) }
     }
 
     Box(
@@ -355,34 +392,66 @@ fun SearchPage(
 
             },
         ) { topInset ->
-                Column(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
-            val state = when {
-                activeQuery == null -> "history"
-                loading -> "loading"
-                failed -> "error"
-                results.isEmpty() -> "empty"
-                else -> "ok"
-            }
-            when (state) {
-                "history" -> HistoryPanel(
-                    onPick = { submit(it) },
-                    onClearAsk = {
-                        clearHistoryCount = HupuPrefs.loadSearchHistory().size
-                        clearHistoryAsk = true
-                    },
-                    // 1.198：浮空顶栏时从栏下开始
-                    modifier = Modifier.fillMaxSize().padding(top = topInset),
-                )
-                "loading" -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .layerBackdrop(backdrop)
+                        // 1.383：结果区左右滑动切换排序（仅已搜索后启用；历史/输入态不拦截横滑）
+                        .then(
+                            if (activeQuery != null) Modifier.tabSwipeSwitch(
+                                onPrevious = { swipeSort(-1) },
+                                onNext = { swipeSort(1) },
+                                state = searchSwipeState,
+                            ) else Modifier
+                        ),
+                ) {
+                    // 1.383：排序切换「页面左移右移」过场（与首页频道/专区大类/评分频道同款组件）
+                    TabSlideContent(
+                        targetState = sortby,
+                        tabIndex = { s -> SEARCH_SORTS.indexOfFirst { it.key == s }.coerceAtLeast(0) },
+                        modifier = Modifier.fillMaxSize(),
+                        swipeState = searchSwipeState,
+                        pageStates = SEARCH_SORTS.map { it.key },
+                        onSettled = { sort ->
+                            // 点击：260ms 过场落定后；拖动：补完立即落定 → 目标排序没结果才发请求
+                            if (activeQuery != null && sortResults[sort] == null) {
+                                loadSortFirstPage(sort)
+                            }
+                        },
+                    ) { sort ->
+                        if (activeQuery == null) {
+                            HistoryPanel(
+                                onPick = { submit(it) },
+                                onClearAsk = {
+                                    clearHistoryCount = HupuPrefs.loadSearchHistory().size
+                                    clearHistoryAsk = true
+                                },
+                                // 1.198：浮空顶栏时从栏下开始
+                                modifier = Modifier.fillMaxSize().padding(top = topInset),
+                            )
+                        } else {
+                            val st = sortResults[sort]
+                            when {
+                                st == null || st.loading || (!st.loaded && !st.failed) ->
+                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        CircularProgressIndicator()
+                                    }
+                                st.failed -> ErrorRetry { loadSortFirstPage(sort, force = true) }
+                                st.items.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Text("没有找到相关帖子", fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                else -> SearchResults(
+                                    items = st.items,
+                                    canLoadMore = st.page < st.totalPages,
+                                    loadingMore = st.loadingMore,
+                                    onLoadMore = { loadMore(sort) },
+                                    topInset = topInset,
+                                    onOpen = { onOpenThread(it) },
+                                )
+                            }
+                        }
+                    }
                 }
-                "error" -> ErrorRetry { retrySearch() }
-                "empty" -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("没有找到相关帖子", fontSize = 15.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                else -> SearchResults(results, page < totalPages, loadingMore, ::loadMore, topInset) { onOpenThread(it) }
-            }
-        }
         }
 
         // 专区筛选：半屏弹出菜单（自研面板；状态挂在页面，退场动画播完才自然消失）
@@ -407,6 +476,17 @@ fun SearchPage(
         }
     }
 }
+/** 1.383：单个排序的搜索结果缓存（新查询/换专区时整表清空；各排序独立记录分页与失败态） */
+private data class SearchSortResult(
+    val items: List<HupuSearchItem> = emptyList(),
+    val page: Int = 1,
+    val totalPages: Int = 0,
+    val loaded: Boolean = false,
+    val loading: Boolean = false,
+    val failed: Boolean = false,
+    val loadingMore: Boolean = false,
+)
+
 /** 顶栏：返回 + 输入框 + 搜索按钮 */
 @Composable
 private fun SearchHeader(
@@ -723,7 +803,6 @@ private fun ForumPickerSheet(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 2.dp)
                     .clip(RoundedCornerShape(22.dp))
-                    .background(if (allSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f) else Color.Transparent)
                     .clickable { onSelect(null) }
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -731,8 +810,7 @@ private fun ForumPickerSheet(
                 Text(
                     "所有专区",
                     fontSize = 15.sp,
-                    fontWeight = if (allSelected) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (allSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    color = MaterialTheme.colorScheme.onSurface,
                 )
                 Spacer(Modifier.weight(1f))
                 if (allSelected) {
@@ -799,7 +877,6 @@ private fun ForumPickerSheet(
                         Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f) else Color.Transparent)
                             .clickable { onSelect(t.topicId) }
                             .padding(horizontal = 10.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -807,8 +884,7 @@ private fun ForumPickerSheet(
                         Text(
                             t.name,
                             fontSize = 15.sp,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            color = MaterialTheme.colorScheme.onSurface,
                             // 1.192l: 文本直接吃满剩余宽度，对勾才贴右。
                             // 此前是 weight(1f, fill = false) + 后面一个 weight(1f) 的 Spacer：
                             // 两个 weight 各分到一半剩余宽度，而 Text 因 fill = false 只占内容宽度，

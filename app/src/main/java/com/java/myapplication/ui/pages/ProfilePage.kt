@@ -62,12 +62,11 @@ import com.java.myapplication.ui.components.HuzaiToast
 /** 我的：设置入口（主页频道自定义等）+ 关于 */
 @Composable
 fun ProfilePage(modifier: Modifier = Modifier) {
-    var showPicker by remember { mutableStateOf(false) }
+    // 1.378: 「自定义事项」二级页（首页/专区/评分三个频道自定义收进去，入口不再直接铺在「我的」页）
+    var customEpoch by remember { mutableIntStateOf(0) }
     // 浏览记录挂载用 epoch 键：每次点击入口都保证全新实例（key 变化即重建）——
     // 退场动画中/异常残留的旧实例被直接替换销毁，点击永远不会被吞
     var historyEpoch by remember { mutableIntStateOf(0) }
-    // 评分频道自定义：epoch 键控挂载（同浏览记录，防退场动画吞点击）
-    var scorePickerEpoch by remember { mutableIntStateOf(0) }
     // 1.223 合并页挂载：过滤与屏蔽（关键词 + 黑名单）/ 显示与阅读（外观 + 字号 + 刷新率）
     var filterBlockEpoch by remember { mutableIntStateOf(0) }
     var displayEpoch by remember { mutableIntStateOf(0) }
@@ -94,8 +93,9 @@ fun ProfilePage(modifier: Modifier = Modifier) {
     // 1.192: 二级页互斥——同一时刻只打开一个「我的」二级页（连点多个条目只保留最先的），
     // 避免多页叠加：顶层关闭后下层还在、Tab 栏却提前冒出
     fun profilePageOpen(): Boolean =
-        showPicker || loginEpoch > 0 || postEpoch > 0 || msgEpoch > 0 ||
-            historyEpoch > 0 || scorePickerEpoch > 0 || filterBlockEpoch > 0 ||
+        customEpoch > 0 || loginEpoch > 0 || postEpoch > 0 || msgEpoch > 0 ||
+            historyEpoch > 0 ||
+            filterBlockEpoch > 0 ||
             displayEpoch > 0 || aboutEpoch > 0 || syncEpoch > 0 ||
             defaultSortEpoch > 0 || userPageStack.isNotEmpty()
     // 1.106: 铃铛未读角标——进入「我的」页拉一次 + 前台每 2 分钟轮询
@@ -226,17 +226,12 @@ fun ProfilePage(modifier: Modifier = Modifier) {
                 // ---------- 个性化 ----------
                 ProfileGroupLabel("个性化")
                 ProfileGroup {
+                    // 1.378: 三个频道自定义收进「自定义事项」二级页（与「默认事项」并列）
                     SettingRow(
                         icon = HupuIcons.Tune,
-                        title = "首页频道自定义",
-                        subtitle = "自定义首页顶部横滑条",
-                        onClick = { if (!profilePageOpen()) showPicker = true },
-                    )
-                    SettingRow(
-                        icon = HupuIcons.StarRate,
-                        title = "评分频道自定义",
-                        subtitle = "自定义评分页横滑条项目",
-                        onClick = { if (!profilePageOpen()) scorePickerEpoch++ },
+                        title = "自定义事项",
+                        subtitle = "首页 · 专区 · 评分频道 · 热帖来源",
+                        onClick = { if (!profilePageOpen()) customEpoch++ },
                     )
                     SettingRow(
                         icon = HupuIcons.Sort,
@@ -321,21 +316,17 @@ fun ProfilePage(modifier: Modifier = Modifier) {
             )
         }
 
-        // 选版块页：从右盖入、返回滑出
-        if (showPicker) {
-            TopicPickerPage(onClose = { showPicker = false })
+        // 1.378 自定义事项页（首页/专区/评分三个频道自定义收进去）：从右盖入、返回滑出
+        if (customEpoch > 0) {
+            androidx.compose.runtime.key(customEpoch) {
+                CustomSettingsPage(onClose = { customEpoch = 0 })
+            }
         }
 
         // 浏览记录页：从右盖入、返回滑出（epoch 键控——退场中被再点时立即重建重盖）
         if (historyEpoch > 0) {
             androidx.compose.runtime.key(historyEpoch) {
                 HistoryPage(onClose = { historyEpoch = 0 })
-            }
-        }
-        // 评分频道自定义页：从右盖入、返回滑出
-        if (scorePickerEpoch > 0) {
-            androidx.compose.runtime.key(scorePickerEpoch) {
-                ScorePickerPage(onClose = { scorePickerEpoch = 0 })
             }
         }
         // 1.223 过滤与屏蔽合并页：关键词过滤 + 黑名单（点条目可进用户主页，压入 userPageStack）

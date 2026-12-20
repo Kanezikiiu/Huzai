@@ -105,6 +105,8 @@ import com.java.myapplication.ui.components.SkeletonSchedule
 import com.java.myapplication.ui.components.SkeletonScoreCards
 import com.java.myapplication.ui.components.normalizeCover
 import com.java.myapplication.ui.components.tabSwipeSwitch
+import com.java.myapplication.ui.components.TabSlideContent
+import com.java.myapplication.ui.components.rememberTabSwipeState
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -156,8 +158,12 @@ fun ScorePage(
     var selectedGame by remember { mutableStateOf(HupuMatchApi.GAMES.first().first) }
     // 各项目的赛程缓存（切回不重载）
     val schedules = remember { mutableStateMapOf<String, List<HupuMatchDay>>() }
-    // 电竞项目赛程的加载态：进电竞 chip 时由 onClick/LaunchedEffect 同步置位
-    var loadingGame by remember { mutableStateOf<String?>(null) }
+    // 电竞项目赛程的加载态（按频道记）：进电竞 chip 时由 onClick/LaunchedEffect 同步置位
+    // 1.373: 原来是单个 loadingGame 槽位 —— 后台预取相邻频道时会把当前页的加载态顶掉
+    //（当前页还在拉 → refreshing 变 false → 闪一下 ErrorRetry）。改成按频道 id 记。
+    val loadingGames = remember { mutableStateMapOf<String, Boolean>() }
+    // 1.370: 拖动时邻页一露头就预加载赛程 → 记下发过预加载的 game id，防重复
+    val preloadingGames = remember { mutableSetOf<String>() }
     var refreshTick by remember { mutableIntStateOf(0) }
     var refreshVersion by remember { mutableIntStateOf(0) }
 
@@ -624,7 +630,6 @@ fun ScorePage(
         if (commonOpen) commonOpen = false
         if (effectiveGames.none { it.first == selectedGame }) {
             selectedGame = effectiveGames.first().first
-            if (!schedules.containsKey(selectedGame)) loadingGame = selectedGame
         }
     }
 
@@ -745,27 +750,53 @@ fun ScorePage(
         if (openedCommon?.bizNo == s.bizNo) commonDetailLoading = false
     }
 
-    // 首次进入某项目：缓存优先加载，有缓存直接跳过（切回不重载）
-    // 默认选中虎扑评分：首帧不再拉 lol 赛程，仅当切到电竞 chip（commonOpen=false）时才加载
-    LaunchedEffect(selectedGame, commonOpen) {
-        if (commonOpen) return@LaunchedEffect
-        if (schedules.containsKey(selectedGame)) return@LaunchedEffect
-        loadingGame = selectedGame
-        val days = repo.matchSchedule(selectedGame)
-        if (days.isNotEmpty()) schedules[selectedGame] = days
-        if (loadingGame == selectedGame) loadingGame = null
+    // 1.373: 「先过场、后加载」——
+    // · scoreTabNow = 当前目标频道（点击即变）；settledTab = 过场落定后的频道（TabSlideContent.onSettled 写入）。
+    // · 加载 effect 以 settledTab 为 key：点击远处未缓存频道时，260ms 过场期间 settledTab 不变 → 不发请求，
+    //   目标页只显示骨架；过场走完 settledTab 才变 → 才开始加载（已缓存/预加载好的则直接命中，不等）。
+    // · 拖动补完（无过场）与冷启动初始值会立刻落定。
+    val scoreTabNow = if (commonOpen) ScoreFeedTab(common = true, game = "")
+        else ScoreFeedTab(common = false, game = selectedGame)
+    var settledTab by remember { mutableStateOf(scoreTabNow) }
+    // 每次过场落定自增：连点「远处 Tab 又切回原 Tab」时 settledTab 没变，也要让加载 effect 重新检查一次
+    var settleTick by remember { mutableIntStateOf(0) }
+
+    // 首次进入某频道：缓存优先，无缓存才加载（切回不重载）
+    // 默认选中虎扑评分：首帧不再拉 lol 赛程，仅当切到电竞 chip（commonOpen=false）或落定到某赛事时才加载
+    LaunchedEffect(settledTab, settleTick) {
+        val tab = settledTab
+        if (tab.common) {
+            // 1.373: 虎扑评分频道落定（或冷启动默认页）且没有数据、也没有在拉/已失败时才发起加载
+            if (embedded != null) return@LaunchedEffect
+            if (commonSubjects.isEmpty() && !commonLoading && !commonFailed) loadCommonSubjects()
+            return@LaunchedEffect
+        }
+        val id = tab.game
+        if (schedules.containsKey(id)) return@LaunchedEffect
+        // 1.370: 拖动/预取已经为这个频道发过预加载 → 等它落到 schedules 即可，不重复发请求
+        if (preloadingGames.contains(id)) return@LaunchedEffect
+        loadingGames[id] = true
+        try {
+            val days = repo.matchSchedule(id)
+            if (days.isNotEmpty()) schedules[id] = days
+        } finally {
+            loadingGames.remove(id)
+        }
     }
 
     // 下拉刷新 / 失败重试：强制走网络（绕过缓存），成功后回顶
     LaunchedEffect(refreshTick) {
         if (refreshTick == 0) return@LaunchedEffect
-        loadingGame = selectedGame
-        val days = repo.matchSchedule(selectedGame, refresh = true)
-        if (days.isNotEmpty()) {
-            schedules[selectedGame] = days
-            refreshVersion++
+        loadingGames[selectedGame] = true
+        try {
+            val days = repo.matchSchedule(selectedGame, refresh = true)
+            if (days.isNotEmpty()) {
+                schedules[selectedGame] = days
+                refreshVersion++
+            }
+        } finally {
+            loadingGames.remove(selectedGame)
         }
-        if (loadingGame == selectedGame) loadingGame = null
     }
 
     // 1.186: 顶部 Tab 左右滑动切换（仅本大页面内；顺序与横滑条一致：虎扑评分 + 各赛事项目）
@@ -781,8 +812,8 @@ fun ScorePage(
         if (ni == 0 && showCommon) {
             if (commonOpen) return
             commonOpen = true
-            if (commonSubjects.isEmpty() && !commonFailed) commonLoading = true
-            if (commonSubjects.isEmpty()) loadCommonSubjects()
+            // 1.373: 这里只切目标；过场落定（拖动补完会立刻落定）后由 LaunchedEffect(settledTab) 负责加载，
+            // 过场中无数据只显示骨架
         } else {
             val gi = ni - offset
             if (gi !in effectiveGames.indices) return
@@ -790,7 +821,23 @@ fun ScorePage(
             if (!commonOpen && selectedGame == id) return
             commonOpen = false
             selectedGame = id
-            if (!schedules.containsKey(id)) loadingGame = id
+        }
+    }
+    // 1.368: 评分频道 Tab 左右滑动手势 + TabSlideContent 共用的「跟手」拖动状态
+    val scoreSwipeState = rememberTabSwipeState()
+    // 1.370: 左右拖动时邻页一露头就预加载赛程（不等松手/换页）
+    fun preloadScoreGame(id: String) {
+        if (!commonOpen && id == selectedGame) return
+        if (schedules.containsKey(id) || loadingGames[id] == true || !preloadingGames.add(id)) return
+        loadingGames[id] = true
+        scope.launch {
+            try {
+                val days = repo.matchSchedule(id)
+                if (days.isNotEmpty()) schedules[id] = days
+            } finally {
+                preloadingGames.remove(id)
+                loadingGames.remove(id)
+            }
         }
     }
 
@@ -863,6 +910,7 @@ fun ScorePage(
                 .tabSwipeSwitch(
                     onPrevious = { swipeScoreTab(-1) },
                     onNext = { swipeScoreTab(1) },
+                    state = scoreSwipeState,
                 ),
             header = {
             PageHeader(title = "评分") {
@@ -939,9 +987,8 @@ fun ScorePage(
                 ) {
                     if (commonOpen) return@Chip
                     commonOpen = true
-                    // 同步置位：首次切换骨架屏第一帧出现，不闪「加载失败」
-                    if (commonSubjects.isEmpty() && !commonFailed) commonLoading = true
-                    if (commonSubjects.isEmpty()) loadCommonSubjects()
+                    // 1.373: 只切目标。过场期间若还没有主题数据 → 骨架（见下方 when 的 commonSubjects.isEmpty()），
+                    // 等 260ms 过场落定后 LaunchedEffect(settledTab) 才真正发加载请求
                 }
             }
             }
@@ -950,9 +997,8 @@ fun ScorePage(
                     if (!commonOpen && selectedGame == id) return@Chip
                     commonOpen = false
                     selectedGame = id
-                    // 同步置位（频道页同款）：无缓存的项目切过去骨架屏第一帧出现，
-                    // 不闪「加载失败」；有缓存则直接出内容
-                    if (!schedules.containsKey(id)) loadingGame = id
+                    // 1.373: 加载态不在这里置位（原来置在 loadingGame 上会被邻页预取顶掉）：
+                    // 过场期间目标页因未落定直接显示骨架；落定后由 onSettled + LaunchedEffect(settledTab) 接管
                 }
             }
 }
@@ -961,11 +1007,42 @@ fun ScorePage(
         // 1.191: 内容层挂记录层——弹窗画在根 Box 里本层之后的兄弟位置
         Column(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
         // 列表区：通用评分与赛事赛程二选一
-        if (commonOpen) {
+        // 1.367: 评分频道的频道切换也改成「页面左移右移」过场
+        val scoreFeedTabs = buildList {
+            if (showCommon) add(ScoreFeedTab(common = true, game = ""))
+            effectiveGames.forEach { (id, _) -> add(ScoreFeedTab(common = false, game = id)) }
+        }
+        TabSlideContent(
+            targetState = scoreTabNow,
+            tabIndex = { t ->
+                if (t.common) 0
+                else (if (showCommon) 1 else 0) +
+                    effectiveGames.indexOfFirst { it.first == t.game }.coerceAtLeast(0)
+            },
+            modifier = Modifier.fillMaxSize(),
+            swipeState = scoreSwipeState,
+            pageStates = scoreFeedTabs,
+            onNeighborVisible = { t ->
+                if (t.common) {
+                    if (commonSubjects.isEmpty() && !commonLoading && !commonFailed) loadCommonSubjects()
+                } else {
+                    preloadScoreGame(t.game)
+                }
+            },
+            // 1.373: 过场落定才允许加载（见 settledTab 注释）。
+            // 落定时同步置好该频道的加载态：骨架无缝续上，加载 effect 再真正发请求（不会闪一帧 ErrorRetry）
+            onSettled = { tab ->
+                if (!tab.common && !schedules.containsKey(tab.game)) loadingGames[tab.game] = true
+                settledTab = tab
+                settleTick++
+            },
+        ) { tab ->
+        if (tab.common) {
             when {
                 // 1.198：骨架也从浮空栏下开始（否则首行骨架块会被顶栏盖住）
-                commonSubjects.isEmpty() && commonLoading -> SkeletonScoreCards(topPadding = topInset)
+                // 1.373: 无数据且未失败 → 一律骨架（不管是正在加载还是等过场落定/等预载回来）
                 commonSubjects.isEmpty() && commonFailed -> ErrorRetry { loadCommonSubjects(forceNetwork = true) }
+                commonSubjects.isEmpty() -> SkeletonScoreCards(topPadding = topInset)
                 else -> {
                     // 与电竞侧同款：下拉刷新（虎扑评分首页每次刷新换一批）
                     val pullState = rememberPullToRefreshState()
@@ -996,28 +1073,34 @@ fun ScorePage(
                 }
             }
         } else {
-        val days = schedules[selectedGame]
+        val pageGame = tab.game
+        val pageIsHotChannel = pageGame == HupuMatchApi.COMMON_HOT_SPORTS_ID
+        val pageTeamFilter = if (pageGame == selectedGame) teamFilter else HupuPrefs.loadTeamFilter(pageGame)
+        val days = schedules[pageGame]
         // 1.199：只在「热门赛事」下按项目过滤；被排除项目的比赛整条不显示，
         // 过滤后为空的**日期块会被丢掉** —— 这样列表的「定位到最近比赛日」不会落到空日子上。
-        val shownDays = remember(days, hotExcluded, isHotChannel, teamFilter) {
-            val hot = if (isHotChannel) HotSport.filterDays(days.orEmpty(), hotExcluded) else days.orEmpty()
+        val shownDays = remember(days, hotExcluded, pageIsHotChannel, pageTeamFilter) {
+            val hot = if (pageIsHotChannel) HotSport.filterDays(days.orEmpty(), hotExcluded) else days.orEmpty()
             // 1.243/1.246：再按「参赛队伍」过滤 —— 热门赛事与单赛事频道都适用
             // （两个维度叠加：先按项目排除，再按队伍包含；空日期块一并丢掉）
-            TeamFilter.filterDays(hot, teamFilter)
+            TeamFilter.filterDays(hot, pageTeamFilter)
         }
         val pullState = rememberPullToRefreshState()
-        val refreshing = loadingGame == selectedGame
+        val refreshing = loadingGames[pageGame] == true
         PullToRefreshBox(
             isRefreshing = refreshing,
             onRefresh = {
                 scope.launch {
-                    loadingGame = selectedGame
-                    val ds = repo.matchSchedule(selectedGame, refresh = true)
-                    if (ds.isNotEmpty()) {
-                        schedules[selectedGame] = ds
-                        refreshVersion++
+                    loadingGames[pageGame] = true
+                    try {
+                        val ds = repo.matchSchedule(pageGame, refresh = true)
+                        if (ds.isNotEmpty()) {
+                            schedules[pageGame] = ds
+                            refreshVersion++
+                        }
+                    } finally {
+                        loadingGames.remove(pageGame)
                     }
-                    if (loadingGame == selectedGame) loadingGame = null
                 }
             },
             state = pullState,
@@ -1034,7 +1117,8 @@ fun ScorePage(
             },
         ) {
             when {
-                days == null && refreshing -> SkeletonSchedule(topPadding = topInset)
+                // 1.373: 还在过场中（tab 尚未落定）或正在加载 → 骨架；落定且加载失败才显示 ErrorRetry
+                days == null && (refreshing || tab != settledTab) -> SkeletonSchedule(topPadding = topInset)
                 days == null -> ErrorRetry { refreshTick++ }
                 days.isEmpty() -> EmptySchedule()
                 // 1.199：筛选把比赛全筛掉了 → 给一条「清除筛选」的出路，而不是白屏
@@ -1046,16 +1130,17 @@ fun ScorePage(
                         // 1.248：选中的项目是显式状态，也必须清（否则面板残留旧勾选）
                         // 1.283：但项目筛选只属于热门赛事频道，单赛事 tab 只清队伍筛选
                         setTeamFilter(emptySet())
-                        if (isHotChannel) setHotSelected(emptySet())
+                        if (pageIsHotChannel) setHotSelected(emptySet())
                     },
                 )
                 else -> ScheduleList(
                     shownDays,
-                    resetKey = "$selectedGame-$refreshVersion",
+                    resetKey = "$pageGame-$refreshVersion",
                     topInset = topInset,
                     onOpenMatch = { openMatch(it) },
                 )
             }
+        }
         }
         }
         }
@@ -1826,6 +1911,9 @@ fun ScorePage(
         }
     }
 }
+
+/** 1.367: 评分页一级频道（虎扑评分 / 赛事项目）的过场状态。 */
+private data class ScoreFeedTab(val common: Boolean, val game: String)
 
 /** 1.199：筛选后没有任何比赛时的兜底（给「清除筛选」的出路，而不是白屏） */
 @Composable

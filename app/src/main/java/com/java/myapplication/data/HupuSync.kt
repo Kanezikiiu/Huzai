@@ -26,6 +26,8 @@ enum class SyncItem(
     FAVORITE_TOPICS("favoriteTopics", "收藏专区", false),
     SCORE_GAMES("scoreGames", "评分频道自定义", true),
     HOME_TOPICS("homeTopics", "首页频道自定义", true),
+    ZONE_CATEGORIES("zoneCategories", "专区频道自定义", true),
+    HOT_BOARDS("hotBoards", "热帖来源版块", true),
     // ── 「默认事项」组（同步页里以父子结构展示，见 DEFAULT_ITEM_GROUP）──
     START_TAB("startTab", "默认启动页", true),
     TOPIC_SORT("topicSort", "专区默认排序", true),
@@ -256,6 +258,12 @@ fun syncItemCount(item: SyncItem): Int = when (item) {
     SyncItem.HOME_TOPICS ->
         if (HupuPrefs.hasCustomHomeTopics()) HupuPrefs.loadHomeTopics().size
         else 0
+    SyncItem.ZONE_CATEGORIES ->
+        if (HupuPrefs.hasCustomZoneCategories()) HupuPrefs.loadZoneCategories().size
+        else 0
+    SyncItem.HOT_BOARDS ->
+        if (HupuPrefs.hasCustomHotBoards()) HupuPrefs.effectiveHotBoards(HupuBoardRotation.POOL).size
+        else 0
     SyncItem.START_TAB -> 1
     SyncItem.TOPIC_SORT -> 1
     SyncItem.REPLY_SORT -> 1
@@ -274,6 +282,12 @@ fun exportSyncItem(item: SyncItem): String = when (item) {
         else HupuMatchApi.GAMES.map { it.first },
     ).toString()
     SyncItem.HOME_TOPICS -> encodeHomeTopicsJson(HupuPrefs.loadHomeTopics())
+    SyncItem.ZONE_CATEGORIES -> JSONArray(
+        if (HupuPrefs.hasCustomZoneCategories()) HupuPrefs.loadZoneCategories() else emptyList(),
+    ).toString()
+    SyncItem.HOT_BOARDS -> JSONArray(
+        if (HupuPrefs.hasCustomHotBoards()) HupuPrefs.effectiveHotBoards(HupuBoardRotation.POOL) else emptyList(),
+    ).toString()
     SyncItem.START_TAB -> HupuPrefs.loadStartTab().toString()
     // 单值项统一包成单元素数组 → 复用 decodeStringArray，编解码口径一致
     SyncItem.TOPIC_SORT -> JSONArray(listOf(HupuPrefs.loadDefaultTopicSortTitle())).toString()
@@ -344,6 +358,32 @@ fun applySyncItem(
         if (list.isEmpty()) HupuPrefs.clearHomeTopics() else HupuPrefs.saveHomeTopics(list)
         val head = if (list.isEmpty()) "首页频道已恢复官方默认" else "首页频道覆盖为 ${list.size} 个"
         SyncApplyOutcome(item, head)
+    }
+    SyncItem.ZONE_CATEGORIES -> {
+        // 1.377：空表 = 恢复全部类别默认；非空 = 按对方顺序覆盖（未知类别 id 在专区页自动忽略）
+        val ids = decodeStringArray(raw).distinct()
+        if (ids.isEmpty()) {
+            HupuPrefs.clearZoneCategories()
+            SyncApplyOutcome(item, "专区频道已恢复全部默认")
+        } else {
+            HupuPrefs.saveZoneCategories(ids)
+            SyncApplyOutcome(item, "专区频道覆盖为 ${ids.size} 个")
+        }
+    }
+    SyncItem.HOT_BOARDS -> {
+        // 1.380：空表 = 恢复全部默认；非空 = 只保留本版本已知的池子版块（未知跳过），全未知也回默认
+        val ids = decodeStringArray(raw).distinct()
+        val known = HupuBoardRotation.POOL
+        val kept = filterHotBoards(ids, known)
+        val unknown = ids.count { it !in known }
+        val extra = if (unknown > 0) " · 跳过 $unknown 个不支持的版块" else ""
+        if (kept.isEmpty()) {
+            HupuPrefs.clearHotBoards()
+            SyncApplyOutcome(item, "热帖来源已恢复全部默认$extra", unknown)
+        } else {
+            HupuPrefs.saveHotBoards(kept)
+            SyncApplyOutcome(item, "热帖来源覆盖为 ${kept.size} 个$extra", unknown)
+        }
     }
     SyncItem.START_TAB -> {
         val idx = raw.trim().toIntOrNull()?.coerceIn(0, 3) ?: 0

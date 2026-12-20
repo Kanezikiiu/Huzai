@@ -1,7 +1,10 @@
 package com.java.myapplication
 
+import com.java.myapplication.ui.pages.PmMessage
 import com.java.myapplication.ui.pages.formatPmTime
+import com.java.myapplication.ui.pages.pmChatImages
 import com.java.myapplication.ui.pages.pmDayLabel
+import com.java.myapplication.ui.pages.pmImageUrls
 import com.java.myapplication.ui.pages.pmPreview
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -37,6 +40,40 @@ class PmListFormatTest {
     fun preview_blankIsEmpty() {
         assertEquals("", pmPreview(" "))
         assertEquals("", pmPreview(""))
+    }
+
+    // ---------- 1.382：多图消息提取 / 会话图片列表（全屏查看器左右滑动） ----------
+
+    @Test
+    fun imageUrls_multipleInOneMessage_keepsOrder() {
+        val html = """<p>看图</p><img src="https://x/1.jpg"/><img src="https://x/2.jpg">"""
+        assertEquals(listOf("https://x/1.jpg", "https://x/2.jpg"), pmImageUrls(html))
+    }
+
+    @Test
+    fun imageUrls_supportsSingleQuotesAndUppercaseTag() {
+        val html = """<IMG SRC='https://x/a.png'> text <img class="x" src="https://x/b.png"/>"""
+        assertEquals(listOf("https://x/a.png", "https://x/b.png"), pmImageUrls(html))
+    }
+
+    @Test
+    fun imageUrls_noImageOrEmptyContent_returnsEmpty() {
+        assertEquals(emptyList<String>(), pmImageUrls("普通文字"))
+        assertEquals(emptyList<String>(), pmImageUrls("""<img src=""/>"""))
+    }
+
+    @Test
+    fun chatImages_ordersByMessageThenContent() {
+        fun msg(id: Long, content: String) = PmMessage(id, false, content, 0L, "u", null)
+        val msgs = listOf(
+            msg(1, """<img src="https://x/1.jpg"/>"""),
+            msg(2, "文字消息"),
+            msg(3, """<img src="https://x/2.jpg"/><img src="https://x/3.jpg"/>"""),
+        )
+        assertEquals(
+            listOf("https://x/1.jpg", "https://x/2.jpg", "https://x/3.jpg"),
+            pmChatImages(msgs),
+        )
     }
 
     // ---------- formatPmTime ----------

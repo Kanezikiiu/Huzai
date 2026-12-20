@@ -170,6 +170,8 @@ internal fun videoFrameSpec(widthDp: Float, contentRatio: Float, maxHeightDp: Fl
  * 主楼滚出视口时 item 会被销毁，状态若放 item 内部会丢失（滚回来退回封面、进度清零）。
  */
 internal class VideoHost {
+    /** 1.374: 每个宿主唯一 id（用于系统浮窗把播放进度精准还回本视频的内联播放器） */
+    val id: Long = VideoPipSession.newHostId()
     /**
      * 播放器实例的**唯一来源**（可观察）：小窗、全屏、播放按钮都读它。
      * 1.2xx（真机反馈「有的视频要点两次播放」）：此前这里是普通 var，而小窗里还维护了一份
@@ -349,7 +351,7 @@ private val codecLoggedMimes = java.util.Collections.synchronizedSet(mutableSetO
 private const val ENABLE_BLACK_BAR_CROP = true
 
 /** 创建播放器：音频焦点（自动让路）+ 非精确 seek（避免改进度后缓存条塌回播放头） */
-private fun buildPlayer(context: android.content.Context, url: String): ExoPlayer {
+internal fun buildPlayer(context: android.content.Context, url: String): ExoPlayer {
     // 1.224n：**始终**接管解码器选择，做三件事：
     //  ① 把最终选中的解码器名字记进黑匣子 —— 真机上崩溃发生在**创建解码器过程中**，
     //     那时 onVideoDecoderInitialized 不会回调，这是唯一能知道"用的是哪个解码器"的地方；
@@ -492,6 +494,10 @@ internal fun VideoPlayer(
     val context = LocalContext.current
     // 单一来源：不再维护本地镜像（见 VideoHost.player 注释）
     val player = host.player
+    /** 1.374：本视频当前是否在系统浮窗（VideoPipActivity）里播放 —— 是则内联显示「正在浮窗播放」占位 */
+    val pipOut = VideoPipSession.activeHostId == host.id
+    /** 1.376：所属帖子详情页标识（浮窗提示由详情页根层用 LiquidGlassDialog 渲染，按它只弹在本页） */
+    val pipPageToken = LocalVideoPipPage.current
 
     /** 视频真正可显示（封面撤下）时置位 */
     var posterUp by remember(url) { mutableStateOf(true) }
@@ -537,6 +543,20 @@ internal fun VideoPlayer(
         }
     }
 
+    // 1.374：从系统浮窗收回（点内联占位「收回」/ 展开态退出 / 小窗被关闭）——
+    // 按浮窗写回的进度、倍速、播放态重建内联播放器并续上（命中本宿主才消费）
+    val pipRestore = VideoPipSession.restore
+    LaunchedEffect(pipRestore?.serial, url) {
+        val r = pipRestore ?: return@LaunchedEffect
+        if (r.hostId != host.id || r.url != url) return@LaunchedEffect
+        val p = host.player ?: createPlayer().also { host.player = it }
+        host.started = true
+        runCatching { p.setPlaybackSpeed(r.speed) }
+        if (r.positionMs > 0L) runCatching { p.seekTo(r.positionMs) }
+        if (r.playWhenReady) p.play() else p.pause()
+        VideoPipSession.consumeRestore(r)
+    }
+
     /** 点播放：**幂等地**确保"这一次点击就进入播放"（建实例 / 从暂停态续播都覆盖） */
     fun ensurePlaying() {
         host.started = true
@@ -555,6 +575,35 @@ internal fun VideoPlayer(
 
     PlayerLifecycleBinding(player)
     val ui = rememberPlayerUi(player)
+
+    /**
+     * 1.374：点非全屏视频右上角的「浮窗」按钮 —— 把当前进度/倍速/播放态交给系统画中画（[VideoPipActivity]）。
+     * 还没起播（只有封面）时按「从头开始播」交给小窗：用户点浮窗就是想看视频。
+     */
+    fun requestFloat() {
+        // 1.375: 先查系统「画中画」权限（设置里可单独关掉本应用）。没开就直接提示并保持内联现状，
+        // 不要走「释放内联→启动浮窗 Activity→被系统拒绝→又回退内联」那条路（用户只会看到视频在软件内继续播）
+        when (pipPermissionState(context)) {
+            PipPermissionState.DENIED -> {
+                VideoPipSession.showPrompt(host.id, PipPromptReason.PERMISSION_DENIED, pipPageToken)
+                return
+            }
+            PipPermissionState.UNSUPPORTED -> return
+            PipPermissionState.ALLOWED -> Unit
+        }
+        val p = host.player
+        launchVideoPip(
+            context = context,
+            host = host,
+            url = url,
+            cover = cover,
+            positionMs = p?.currentPosition ?: 0L,
+            playWhenReady = p?.playWhenReady ?: true,
+            speed = p?.playbackParameters?.speed ?: 1f,
+            aspect = ui.videoAspect ?: (16f / 9f),
+            pageToken = pipPageToken,
+        )
+    }
 
     // 1.354：用户动了音量键 → 自动解除静音（"发生音量调整动作则取消静音"）。
     // 只在「静音中」才需要监听；解除后把音量恢复到 1f 并停听，避免长期占用。
@@ -604,6 +653,44 @@ internal fun VideoPlayer(
         ) {
             if (isFullscreen) {
                 // 全屏时渲染由页面级 overlay 接管，这里只占位避免布局跳动
+            } else if (pipOut) {
+                // 1.374：视频正在系统浮窗里播放 —— 内联区显示封面 + 提示；点击把视频收回内联
+                if (cover.isNotBlank()) {
+                    AsyncImage(
+                        model = cover,
+                        contentDescription = null,
+                        contentScale = posterScale,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.45f))
+                        .clickable { VideoPipSession.returnToInline?.invoke() },
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Icon(
+                        HupuIcons.PictureInPicture,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(28.dp),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "正在浮窗播放",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        "点击收回",
+                        fontSize = 11.sp,
+                        color = Color.White.copy(alpha = 0.75f),
+                    )
+                }
             } else if (player != null) {
                 PlayerStage(
                     player = player,
@@ -635,8 +722,19 @@ internal fun VideoPlayer(
                         .padding(12.dp),
                 )
             }
+            // 1.374：非全屏状态下的「浮窗播放」按钮（视频右上角）；浮窗中/全屏时不显示；设备不支持 PiP 则不出
+            if (!isFullscreen && !pipOut && canUseVideoPip(context)) {
+                PipFloatButton(
+                    onClick = { requestFloat() },
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp),
+                )
+            }
         }
     }
+
+    // 1.376: 浮窗提示弹窗改由详情页根层渲染（LiquidGlassDialog 同款毛玻璃弹窗），这里不再自己弹 Dialog
 }
 
 // ─────────────────────────────────────────────────────────────── 4. 全屏
@@ -771,7 +869,7 @@ internal fun FullscreenVideo(
  * 因此：隐藏靠"上面盖封面"、缩放靠 graphicsLayer、空白期靠不透明黑 shutter。
  */
 @Composable
-private fun PlayerStage(
+internal fun PlayerStage(
     player: ExoPlayer,
     ui: HupuPlayerUi,
     isFullscreen: Boolean,
@@ -1555,6 +1653,40 @@ private fun PlayerIconButton(
             contentDescription = contentDescription,
             tint = Color.White,
             modifier = Modifier.size(iconSize),
+        )
+    }
+}
+
+/**
+ * 1.374：非全屏视频右上角的「浮窗」按钮（系统画中画）。
+ * 观感对齐播放器控件：深色半透明圆底 + 白图标，按下有缩放/变暗反馈。
+ */
+@Composable
+private fun PipFloatButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    Box(
+        modifier
+            .size(32.dp)
+            .graphicsLayer {
+                val s = if (pressed) 0.9f else 1f
+                scaleX = s
+                scaleY = s
+                alpha = if (pressed) 0.7f else 1f
+            }
+            .clip(CircleShape)
+            .background(Color.Black.copy(alpha = 0.42f))
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            HupuIcons.PictureInPicture,
+            contentDescription = "浮窗播放",
+            tint = Color.White,
+            modifier = Modifier.size(18.dp),
         )
     }
 }

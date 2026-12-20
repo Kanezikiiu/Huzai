@@ -1,6 +1,10 @@
 package com.java.myapplication.ui.pages
 import com.java.myapplication.ui.player.FullscreenVideo
+import com.java.myapplication.ui.player.LocalVideoPipPage
 import com.java.myapplication.ui.player.VideoHost
+import com.java.myapplication.ui.player.VideoPipPromptDialog
+import com.java.myapplication.ui.player.VideoPipSession
+import com.java.myapplication.ui.player.openPipPermissionSettings
 import com.java.myapplication.TAB_BUTTON_NAV_MIN
 import com.java.myapplication.TAB_GAP_BUTTON_EXTRA
 import com.java.myapplication.TAB_GAP_GESTURE
@@ -355,6 +359,8 @@ fun ThreadDetailOverlay(
     // 视频全屏：host 持有 ExoPlayer 实例（小窗/全屏两个 PlayerView 共享，进度无缝）；
     // videoFullscreen 驱动页面级盖入式全屏 overlay（横屏+沉浸式系统栏）
     val videoHost = remember { VideoHost() }
+    // 1.376：本详情页标识 —— 画中画权限/进入失败提示按它只弹在当前这一页（Liquid Glass 弹窗由本页根层渲染）
+    val videoPipPageToken = remember { Any() }
     // 1.2xx：播放器的**释放**由页面级负责 —— 主楼滚出视口只会暂停（滚回来从原进度续播），
     // 只有真正退出详情页才 release，避免「滑下去再滑回来视频从头开始」。
     DisposableEffect(Unit) {
@@ -1035,7 +1041,10 @@ fun ThreadDetailOverlay(
             }.onFailure { HuzaiToast.show("无法打开链接") }
         }
     }
-    CompositionLocalProvider(LocalPostLinkClick provides handlePostLink) {
+    CompositionLocalProvider(
+        LocalPostLinkClick provides handlePostLink,
+        LocalVideoPipPage provides videoPipPageToken,
+    ) {
     Box(
         Modifier
             .fillMaxSize()
@@ -1937,6 +1946,22 @@ item(key = "r-count") {
                 },
                 onDismiss = { stickerToDelete = null },
                 zIndex = 1100f,
+            )
+        }
+        // 1.376: 画中画权限 / 进入失败提示 —— 改用与「清空搜索历史」「删除帖子」同款的 Liquid Glass 弹窗
+        //（由详情页根层渲染：采样 actionBackdrop 内容层，不能放进 VideoPlayer / 列表 item 内自弹 Dialog）
+        val pipPrompt = VideoPipSession.prompt
+        if (pipPrompt != null && pipPrompt.pageToken === videoPipPageToken) {
+            VideoPipPromptDialog(
+                backdrop = actionBackdrop,
+                reason = pipPrompt.reason,
+                onDismiss = { VideoPipSession.consumePrompt(pipPrompt) },
+                onOpenSettings = {
+                    VideoPipSession.consumePrompt(pipPrompt)
+                    if (!openPipPermissionSettings(ctx)) {
+                        HuzaiToast.show("请到系统设置中允许「虎仔」使用画中画（应用 → 特殊应用权限 → 画中画）")
+                    }
+                },
             )
         }
         // 用户主页（盖入式三级页：详情 → 用户主页；返回手势已在上方分流）

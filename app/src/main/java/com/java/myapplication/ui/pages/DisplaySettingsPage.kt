@@ -82,6 +82,8 @@ import com.java.myapplication.ui.glass.GlassSwitch
 import com.java.myapplication.ui.components.LiquidBackButton
 import com.java.myapplication.ui.components.SecondaryPage
 import com.java.myapplication.ui.components.tabSwipeSwitch
+import com.java.myapplication.ui.components.TabSlideContent
+import com.java.myapplication.ui.components.rememberTabSwipeState
 import com.java.myapplication.ui.components.tapGuard
 import com.java.myapplication.ui.glass.LiquidSlider
 import com.java.myapplication.ui.theme.ACCENT_DYNAMIC
@@ -142,6 +144,7 @@ fun DisplaySettingsPage(onClose: () -> Unit) {
     }
     // ---------- 二级 Tab：0 = 外观，1 = 阅读字号，2 = 屏幕刷新率 ----------
     var tab by remember { mutableIntStateOf(0) }
+    val displayTabSwipeState = rememberTabSwipeState()
 
     Box(
         Modifier
@@ -183,9 +186,16 @@ fun DisplaySettingsPage(onClose: () -> Unit) {
                     .tabSwipeSwitch(
                         onPrevious = { if (tab > 0) tab-- },
                         onNext = { if (tab < 2) tab++ },
+                        state = displayTabSwipeState,
                     ),
             ) {
-                when (tab) {
+                TabSlideContent(
+                    targetState = tab,
+                    tabIndex = { it },
+                    swipeState = displayTabSwipeState,
+                    pageStates = listOf(0, 1, 2),
+                ) { tabValue ->
+                when (tabValue) {
                     // ① 外观（原「界面设置」）
                     0 -> Column(
                         Modifier
@@ -225,6 +235,7 @@ fun DisplaySettingsPage(onClose: () -> Unit) {
                         RefreshRateSection()
                         Spacer(Modifier.height(24.dp))
                     }
+                }
                 }
             }
         }
@@ -914,4 +925,3 @@ private fun RateRow(title: String, subtitle: String, selected: Boolean, onClick:
         )
     }
 }
-

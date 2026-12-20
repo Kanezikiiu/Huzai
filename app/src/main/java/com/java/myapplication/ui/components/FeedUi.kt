@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -56,6 +57,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import com.java.myapplication.ui.glass.GlassSwitch
+import com.java.myapplication.ui.glass.LiquidGlassButton
 import com.java.myapplication.ui.theme.isAppDarkTheme
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -82,6 +84,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -1360,27 +1363,64 @@ internal fun SkeletonRosterRows(count: Int = 8) {
     }
 }
 
-/** 加载失败重试 */
+/**
+ * 1.377：加载失败页（美化）。
+ * 之前是三行裸文字 + 可点文字「重试」；现在改为居中的空态：
+ *  · 主题色淡底圆形徽章 + 云断开图标（HupuIcons.CloudOff），柔和不刺眼；
+ *  · 标题 + 一句提示（居中、支持换行）；
+ *  · 「重试」用全站统一的 Liquid Glass 胶囊按钮（[LiquidGlassButton]，主题色实心 + 液态按压形变/高光），
+ *    最小宽度 132dp，点击区域与视觉都更明确。
+ * 全 App 复用（首页/评分/专区/帖子/搜索/详情等 20+ 处失败态）自动一起生效。
+ */
 @Composable
 internal fun ErrorRetry(modifier: Modifier = Modifier, onRetry: () -> Unit) {
+    val dark = isAppDarkTheme()
     Column(
-        modifier.fillMaxSize(),
+        modifier.fillMaxSize().padding(horizontal = 32.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Text("加载失败", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-        Spacer(Modifier.height(6.dp))
-        Text("网络不给力，稍后再试", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.height(16.dp))
+        // 图标徽章：主题色淡底 + 细描边圆
+        Box(
+            Modifier
+                .size(76.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = if (dark) 0.16f else 0.10f))
+                .border(
+                    0.8.dp,
+                    MaterialTheme.colorScheme.primary.copy(alpha = if (dark) 0.22f else 0.16f),
+                    CircleShape,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                HupuIcons.CloudOff,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(34.dp),
+            )
+        }
+        Spacer(Modifier.height(18.dp))
         Text(
-            "重试",
-            fontSize = 14.sp,
+            "加载失败",
+            fontSize = 17.sp,
             fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier
-                .clip(RoundedCornerShape(50))
-                .clickable(onClick = onRetry)
-                .padding(horizontal = 24.dp, vertical = 10.dp),
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "网络开小差了，请检查连接后重试",
+            fontSize = 13.sp,
+            lineHeight = 19.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(22.dp))
+        LiquidGlassButton(
+            text = "重试",
+            accent = true,
+            modifier = Modifier.widthIn(min = 132.dp),
+            onClick = onRetry,
         )
     }
 }

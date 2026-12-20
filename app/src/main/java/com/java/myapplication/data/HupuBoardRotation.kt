@@ -39,18 +39,26 @@ internal object HupuBoardRotation {
      *  · `/all-digital` 数码、`/all-cars` 汽车 —— 质量差、容易吵架
      *  · `/all-funny` 搞笑趣味 —— 废弃板块，内容全是别处搬来的
      */
-    internal val POOL: List<String> = listOf(
-        "/",              // 虎扑社区首页（全站混合，广度担当）
-        "/all-nba",       // NBA
-        "/all-cba",       // CBA
-        "/all-lol",       // 英雄联盟
-        "/all-gg",        // 游戏
-        "/all-soccer",    // 国际足球
-        "/all-csl",       // 中国足球
-        "/all-sports",    // 综合体育
-        "/all-ent",       // 影视娱乐
-        "/all-gear",      // 装备
+    /** 1.380：可选择的热帖来源版块（path + 展示名；顺序沿用官方/历史顺序） */
+    internal data class BoardOption(val path: String, val name: String)
+
+    internal val BOARDS: List<BoardOption> = listOf(
+        BoardOption("/", "社区首页（全站混合）"),
+        BoardOption("/all-nba", "NBA"),
+        BoardOption("/all-cba", "CBA"),
+        BoardOption("/all-lol", "英雄联盟"),
+        BoardOption("/all-gg", "游戏"),
+        BoardOption("/all-soccer", "国际足球"),
+        BoardOption("/all-csl", "中国足球"),
+        BoardOption("/all-sports", "综合体育"),
+        BoardOption("/all-ent", "影视娱乐"),
+        BoardOption("/all-gear", "装备"),
     )
+
+    internal val POOL: List<String> = BOARDS.map { it.path }
+
+    internal fun boardName(path: String): String =
+        BOARDS.firstOrNull { it.path == path }?.name ?: path
 
     /** 首屏抽取数量 */
     internal const val HEAD_SIZE = 3
@@ -77,19 +85,32 @@ internal object HupuBoardRotation {
         lastPicked: List<String>,
         n: Int,
         random: Random = Random.Default,
+    ): List<String> = draw(POOL, lastPicked, n, random)
+
+    /**
+     * 1.380：限定候选池 [pool] 的抽取（首页热帖来源版块自定义）。
+     *  · 只在 [pool] 内抽，**去重不重复同板块**；实际数量 = min(n, pool.size)（勾 1~2 个时全部取出）；
+     *  · 仍保证尽量不与 [lastPicked] 完全同集合；池子 ≤ n（所有组合只有一种集合）时只能换顺序，
+     *    兜底返回同一集合（不能返回空）。
+     */
+    internal fun draw(
+        pool: List<String>,
+        lastPicked: List<String>,
+        n: Int,
+        random: Random = Random.Default,
     ): List<String> {
-        if (POOL.isEmpty()) return emptyList()
-        val take = n.coerceAtMost(POOL.size)
+        if (pool.isEmpty()) return emptyList()
+        val take = n.coerceAtMost(pool.size)
         if (lastPicked.isEmpty()) {
-            return POOL.shuffled(random).take(take)
+            return pool.shuffled(random).take(take)
         }
         // 最多试 8 次找一个"与上次不完全相同"的组合（n 远小于池子，几乎一次就中）
         repeat(8) {
-            val candidate = POOL.shuffled(random).take(take)
+            val candidate = pool.shuffled(random).take(take)
             if (candidate.toSet() != lastPicked.toSet()) return candidate
         }
         // 极端兜底（池子很小时）：仍然给出结果，不能让刷新变空
-        return POOL.shuffled(random).take(take)
+        return pool.shuffled(random).take(take)
     }
 
     /**
@@ -104,16 +125,28 @@ internal object HupuBoardRotation {
         usedBoards: MutableSet<String>,
         n: Int,
         random: Random = Random.Default,
+    ): List<String> = drawUnused(POOL, usedBoards, n, random)
+
+    /**
+     * 1.380：限定候选池 [pool] 的「上滑加载更多」抽取：只在 [pool] 内优先取本轮没用过的；
+     * 池内都用过 → 清空占用记录从 [pool] 重新开始（不会枯竭，也绝不会抽到池外版块）。
+     * [usedBoards] 里若残留池外的旧路径会被忽略。
+     */
+    internal fun drawUnused(
+        pool: List<String>,
+        usedBoards: MutableSet<String>,
+        n: Int,
+        random: Random = Random.Default,
     ): List<String> {
-        if (POOL.isEmpty()) return emptyList()
-        val take = n.coerceAtMost(POOL.size)
-        var pool = POOL.filterNot { it in usedBoards }
-        if (pool.size < take) {
-            // 本轮板块都用过了 → 清空占用记录，重新从整池开始（不枯竭）
+        if (pool.isEmpty()) return emptyList()
+        val take = n.coerceAtMost(pool.size)
+        var remaining = pool.filterNot { it in usedBoards }
+        if (remaining.size < take) {
+            // 本轮板块都用过了 → 清空占用记录，重新从同一候选池开始（不枯竭）
             usedBoards.clear()
-            pool = POOL
+            remaining = pool
         }
-        val picked = pool.shuffled(random).take(take)
+        val picked = remaining.shuffled(random).take(take)
         usedBoards.addAll(picked)
         return picked
     }

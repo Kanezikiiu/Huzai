@@ -153,7 +153,8 @@ class HupuPrefsTest {
         assertEquals(local, decodeStickersJson(encodeStickersJson(list))[1].url)
         assertTrue(isLocalStickerUrl(local))
         assertTrue(!isLocalStickerUrl("https://i1.hupu.com/a.png"))
-        assertEquals("/data/user/0/com.huzai.app/files/stickers_local/sticker_1_2.png",
+        // File.path 在 Windows 上会把分隔符规范成反斜杠，因此用同样的 File 构造期望值，跨平台可比
+        assertEquals(java.io.File(local.removePrefix("file://")).path,
             localStickerFile(local)?.path)
         assertEquals(null, localStickerFile("https://i1.hupu.com/a.png"))
     }

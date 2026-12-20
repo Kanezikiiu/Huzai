@@ -7,6 +7,10 @@
     <!-- 1.2xx 数据同步：局域网广播发现。部分 ROM（如 ColorOS）会过滤入站广播包，
          需持有 MulticastLock 才能收到对方的探测广播（普通权限，无需运行时申请）。 -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <!-- 1.374 视频浮窗（系统画中画）：非强制特性，不支持 PiP 的设备也能安装（届时不显示浮窗按钮） -->
+    <uses-feature
+        android:name="android.software.picture_in_picture"
+        android:required="false" />
 
     <application
         android:name=".HupuApp"
@@ -21,6 +25,19 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.MyApplication"
         tools:targetApi="31">
+        <!--
+          1.374 视频浮窗（系统画中画 PiP）承载页：
+          由帖子内联视频右上角浮窗按钮启动 → onResume 立刻 enterPictureInPictureMode →
+          本页缩成系统小窗，任务栈下面的 MainActivity 回到前台继续浏览；点小窗可展开成全屏播放器。
+          configChanges 必须含 orientation/screenSize/screenLayout/smallestScreenSize：PiP 进出/展开收起不重建 Activity。
+        -->
+        <activity
+            android:name=".ui.player.VideoPipActivity"
+            android:exported="false"
+            android:supportsPictureInPicture="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density"
+            android:theme="@style/Theme.MyApplication" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"

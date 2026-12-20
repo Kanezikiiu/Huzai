@@ -53,6 +53,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -382,6 +383,17 @@ internal fun pmThreadTid(content: String): String? =
     Regex("huputiyu://bbs/topic/(\\d+)").find(content)?.groupValues?.get(1)
         ?: Regex("hupu://bbs/topic/(\\d+)").find(content)?.groupValues?.get(1)
 
+/** 1.382：从私信内容里提取全部图片地址（按正文出现顺序；兼容单/双引号与大小写标签） */
+internal fun pmImageUrls(content: String): List<String> =
+    Regex("<img[^>]+src\\s*=\\s*[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
+        .findAll(content)
+        .mapNotNull { it.groupValues.getOrNull(1)?.trim()?.takeIf { url -> url.isNotEmpty() } }
+        .toList()
+
+/** 1.382：整个会话的图片列表（消息按时间正序、消息内按正文顺序）——供全屏查看器左右滑动切换 */
+internal fun pmChatImages(messages: List<PmMessage>): List<String> =
+    messages.flatMap { pmImageUrls(it.content) }
+
 /** 私信预览：把图片消息 / HTML 片段转成可读的一行文本（纯函数，可单测） */
 internal fun pmPreview(raw: String): String {
     val t = raw.trim()
@@ -598,6 +610,9 @@ fun PmChatPage(
     var input by remember { mutableStateOf("") }
     var sending by remember { mutableStateOf(false) }
     var pickedUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    // 1.382：聊天图片全屏查看器状态 = (整个会话的全部图片, 被点图片下标)，支持左右滑动切换
+    var viewerImage by remember { mutableStateOf<Pair<List<String>, Int>?>(null) }
+    val keyboard = LocalSoftwareKeyboardController.current
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
@@ -805,6 +820,20 @@ fun PmChatPage(
                         }
                     }
                     else -> {
+                        // 1.382：会话内全部图片（消息时间正序 × 每条消息正文顺序）+ 每条消息在总图集里的起始下标。
+                        // 点击任意图片 → 查看器拿到整个会话的图片列表，左右滑动可在多张图之间切换（同帖子详情页）。
+                        val chatImageInfo = remember(msgList) {
+                            var base = 0
+                            msgList.map { msg ->
+                                val urls = pmImageUrls(msg.content)
+                                val info = urls to base
+                                base += urls.size
+                                info
+                            }
+                        }
+                        val allChatImages = remember(chatImageInfo) {
+                            chatImageInfo.flatMap { it.first }
+                        }
                         LazyColumn(
                             state = listState, reverseLayout = true,
                             modifier = Modifier.fillMaxSize(),
@@ -828,7 +857,17 @@ fun PmChatPage(
                                     }
                                     // 1.198b（真机反馈：气泡头像糊）：对方头像优先用**会话头像**——
                                     // 与顶栏同一个 URL（顶栏清晰），详情接口的 headerPic 常是小尺寸变体。
-                                    PmBubble(m, peerAvatar = conv.avatar, onOpenThread = onOpenThread)
+                                    val (msgImages, msgImageStart) = chatImageInfo[real]
+                                    PmBubble(
+                                        m,
+                                        peerAvatar = conv.avatar,
+                                        onOpenThread = onOpenThread,
+                                        images = msgImages,
+                                        onImageClick = { localIndex ->
+                                            keyboard?.hide()
+                                            viewerImage = allChatImages to (msgImageStart + localIndex)
+                                        },
+                                    )
                                 }
                             }
                                                     // 1.198：浮空顶栏时最早的消息从栏下开始（reverseLayout 下末项在视觉顶部）
@@ -945,9 +984,16 @@ fun PmChatPage(
                 }
             }
         }
-
-        // 错误提示条
     }
+
+        // 1.381/1.382：全屏图片查看器（放在 FrostedHeaderLayout 之外、根 Box 内，盖过顶栏与输入条；
+        // 系统返回手势由查看器自身的 PredictiveBackHandler 接管；多图可左右滑动切换）
+        viewerImage?.let { (urls, index) ->
+            com.java.myapplication.ui.components.ImageViewer(
+                urls = urls,
+                initialIndex = index,
+            ) { viewerImage = null }
+        }
     }
 }
 
@@ -976,6 +1022,10 @@ private fun PmBubble(
     m: PmMessage,
     peerAvatar: String? = null,
     onOpenThread: ((String) -> Unit)? = null,
+    /** 1.382：本条消息里的全部图片地址（保持正文顺序；单张 = 原来的图片气泡） */
+    images: List<String> = emptyList(),
+    /** 1.381/1.382：点击第几张图片 → 打开全屏查看器（传消息内下标） */
+    onImageClick: ((Int) -> Unit)? = null,
 ) {
     val shape = RoundedCornerShape(
         topStart = 18.dp,
@@ -998,15 +1048,26 @@ private fun PmBubble(
             )
             Spacer(Modifier.width(6.dp))
         }
-        val imgSrc = Regex("<img[^>]+src=\"([^\"]+)\"").find(m.content)?.groupValues?.getOrNull(1)
-        if (imgSrc != null) {
-            AsyncImage(
-                model = imgSrc,
-                contentDescription = "图片消息",
-                modifier = Modifier
-                    .widthIn(max = 200.dp)
-                    .clip(shape),
-            )
+        if (images.isNotEmpty()) {
+            // 1.382：同一条消息含多张图片时按正文顺序纵向排列，每张都可点开全屏查看器
+            Column(
+                horizontalAlignment = if (m.fromMe) Alignment.End else Alignment.Start,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                images.forEachIndexed { i, imgSrc ->
+                    AsyncImage(
+                        model = imgSrc,
+                        contentDescription = if (images.size > 1) "图片消息 ${i + 1}/${images.size}" else "图片消息",
+                        modifier = Modifier
+                            .widthIn(max = 200.dp)
+                            .clip(if (images.size > 1) RoundedCornerShape(14.dp) else shape)
+                            .then(
+                                if (onImageClick != null) Modifier.clickable { onImageClick(i) }
+                                else Modifier
+                            ),
+                    )
+                }
+            }
         } else {
             // 1.2xx：站内链接（站务组「审核通过」等）→ 整体可点，点开对应帖子；
             // 正文用 pmPreview 剥掉 HTML 标签，只留可读文字

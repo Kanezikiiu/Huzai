@@ -88,6 +88,8 @@ import com.java.myapplication.ui.components.tapGuard
 import com.java.myapplication.ui.components.TopicFeedState
 import com.java.myapplication.ui.components.normalizeCover
 import com.java.myapplication.ui.components.tabSwipeSwitch
+import com.java.myapplication.ui.components.TabSlideContent
+import com.java.myapplication.ui.components.rememberTabSwipeState
 import com.java.myapplication.ui.components.CenteredTopBar
 import com.java.myapplication.ui.components.LiquidBackButton
 import com.java.myapplication.ui.components.LiquidIconButton
@@ -113,6 +115,8 @@ fun ZonePage(modifier: Modifier = Modifier) {
     // 必须声明在下方那个决定「默认选中项」的 LaunchedEffect 之前（Kotlin 局部变量先声明后使用）。
     val favTopics = remember(HupuPrefs.favoriteTopicsVersion) { HupuPrefs.loadFavoriteTopics() }
     val hasFav = favTopics.isNotEmpty()
+    // 1.377: 专区频道自定义版本号 —— 保存后重算「实际显示的类别」（收藏专区不参与，始终固定第 1 位）
+    val zoneCateVersion = HupuPrefs.zoneCategoriesVersion
 
     // ---------- 二级页状态（外置，关闭再进不重载） ----------
     var openedTopic by remember { mutableStateOf<HupuTopicInfo?>(null) }
@@ -152,11 +156,12 @@ fun ZonePage(modifier: Modifier = Modifier) {
         }
         if (list.isNotEmpty()) {
             categories = list
-            // 1.191: 有收藏专区 → 默认选中「收藏专区」；否则保持/回落到第一个大类
+            // 1.191/1.377: 有收藏专区 → 默认选中「收藏专区」；否则保持/回落到第一个有效大类（按自定义后的列表）
+            val eff = HupuPrefs.effectiveZoneCategories(list)
             val stillValid = (selectedCateId == FAV_CATE_ID && hasFav) ||
-                list.any { it.cateId == selectedCateId }
+                eff.any { it.cateId == selectedCateId }
             if (!stillValid) {
-                selectedCateId = if (hasFav) FAV_CATE_ID else list.first().cateId
+                selectedCateId = if (hasFav) FAV_CATE_ID else eff.firstOrNull()?.cateId.orEmpty()
             }
         }
         loading = false
@@ -249,8 +254,6 @@ fun ZonePage(modifier: Modifier = Modifier) {
     }
 
     val scope = rememberCoroutineScope()
-    val current = categories?.find { it.cateId == selectedCateId }
-
     fun openFloor(tid: String, r: HupuReply) {
         if (floorStates.containsKey(r.pid)) return
         floorLoading[r.pid] = true
@@ -283,10 +286,14 @@ fun ZonePage(modifier: Modifier = Modifier) {
     val opened = openedTopic
 
     // 1.186: 顶部大类 Tab 左右滑动切换（仅本大页面内）
-    val cateIds = remember(categories, hasFav) {
+    // 1.377: 实际显示的类别 = 自定义开启的类别（用户顺序）；收藏专区有收藏时固定排在第一位、不参与自定义
+    val effectiveCategories = remember(categories, zoneCateVersion) {
+        categories?.let { HupuPrefs.effectiveZoneCategories(it) }
+    }
+    val cateIds = remember(effectiveCategories, hasFav) {
         buildList {
             if (hasFav) add(FAV_CATE_ID)
-            categories?.forEach { add(it.cateId) }
+            effectiveCategories?.forEach { add(it.cateId) }
         }
     }
     fun swipeCate(delta: Int) {
@@ -296,11 +303,16 @@ fun ZonePage(modifier: Modifier = Modifier) {
         if (ni !in cateIds.indices) return
         selectedCateId = cateIds[ni]
     }
+    // 1.368: 大类 Tab 左右滑动手势 + TabSlideContent 共用的「跟手」拖动状态
+    val cateSwipeState = rememberTabSwipeState()
 
-    // 1.191: 收藏被全部移除时，若正停留在「收藏专区」→ 回落到第一个大类（该 tab 已消失）
-    LaunchedEffect(hasFav, categories) {
-        if (!hasFav && selectedCateId == FAV_CATE_ID) {
-            categories?.firstOrNull()?.let { selectedCateId = it.cateId }
+    // 1.191/1.377: 收藏被全部移除后不再停在「收藏专区」；自定义隐藏了当前正在看的大类时
+    // 回落到「收藏专区」（有收藏时）或第一个有效大类
+    LaunchedEffect(hasFav, effectiveCategories) {
+        val eff = effectiveCategories ?: return@LaunchedEffect
+        val stillValid = (selectedCateId == FAV_CATE_ID && hasFav) || eff.any { it.cateId == selectedCateId }
+        if (!stillValid) {
+            selectedCateId = if (hasFav) FAV_CATE_ID else eff.firstOrNull()?.cateId.orEmpty()
         }
     }
 
@@ -313,13 +325,14 @@ fun ZonePage(modifier: Modifier = Modifier) {
                 .tabSwipeSwitch(
                     onPrevious = { swipeCate(-1) },
                     onNext = { swipeCate(1) },
+                    state = cateSwipeState,
                 ),
             header = {
                 PageHeader(title = "专区")
                 // 大类横滑条同属顶栏：浮空时与标题一起压在内容之上
-                if (categories != null && categories!!.isNotEmpty()) {
+                if (effectiveCategories != null && effectiveCategories.isNotEmpty()) {
                     CateBar(
-                        categories = categories!!,
+                        categories = effectiveCategories,
                         selected = selectedCateId,
                         onSelect = { selectedCateId = it },
                         showFavorites = hasFav,
@@ -333,10 +346,16 @@ fun ZonePage(modifier: Modifier = Modifier) {
                 categories == null && loading -> SkeletonFeedCards(topPadding = topInset)
                 categories == null -> ErrorRetry { cateRefreshTick++ }
                 categories!!.isEmpty() -> ErrorRetry { cateRefreshTick++ }
-                else -> {
+                else -> TabSlideContent(
+                    targetState = selectedCateId,
+                    tabIndex = { id -> cateIds.indexOf(id).coerceAtLeast(0) },
+                    swipeState = cateSwipeState,
+                    pageStates = cateIds,
+                ) { cateId ->
                     // 1.191: 选中「收藏专区」时网格数据来自收藏列表，其余走大类版块
-                    val favTab = selectedCateId == FAV_CATE_ID
-                    val topics = if (favTab) favTopics else current?.topics.orEmpty()
+                    val favTab = cateId == FAV_CATE_ID
+                    val topics = if (favTab) favTopics
+                    else categories?.find { it.cateId == cateId }?.topics.orEmpty()
                     if (topics.isEmpty()) {
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Text(
@@ -640,6 +659,15 @@ private fun TopicFeedOverlay(
     val swipeTabs = sorts.orEmpty()
     val curSortIdx = swipeTabs.indexOfFirst { it.url == (selectedSort ?: topic.url) }
     val swipeEnabled = swipeTabs.size > 1 && curSortIdx >= 0 && !closing
+    val sortSwipeState = rememberTabSwipeState()
+    // 1.373: 「先过场、后加载」—— 排序 Tab 过场落定后的排序 key（TabSlideContent.onSettled 写入）。
+    // 加载 effect 以它为 key：点击远处排序且无缓存/未预载时，过场期间只画骨架、不发请求，落定后才加载。
+    var settledSort by remember { mutableStateOf(selectedSort) }
+    // 首次进入话题时排序未知（null）→ 服务器分类自动定出默认排序，这不是用户点击，
+    // 直接落定立即加载，不必等（骨架→骨架的）过渡动画。
+    LaunchedEffect(selectedSort) {
+        if (settledSort == null && selectedSort != null) settledSort = selectedSort
+    }
     fun switchSortBy(delta: Int) {
         if (!swipeEnabled) return
         val target = (curSortIdx + delta).coerceIn(0, swipeTabs.lastIndex)
@@ -707,17 +735,23 @@ private fun TopicFeedOverlay(
                         Modifier.tabSwipeSwitch(
                             onPrevious = { switchSortBy(-1) },
                             onNext = { switchSortBy(1) },
+                            state = sortSwipeState,
                         )
                     } else {
                         Modifier
                     },
                 ),
         ) {
-            // 列表区：排序切换用 Crossfade 防闪（每层用自己的目标态，不被污染）
-            androidx.compose.animation.Crossfade(
+            // 1.367：排序子 Tab 切换也改「页面左移右移」过场（旧实现是 180ms Crossfade）
+            TabSlideContent(
                 targetState = selectedSort,
-                animationSpec = tween(180),
-                label = "zoneFeedSwitch",
+                tabIndex = { sel -> swipeTabs.indexOfFirst { it.url == (sel ?: topic.url) }.coerceAtLeast(0) },
+                swipeState = sortSwipeState,
+                pageStates = swipeTabs.map { it.url },
+                // 1.370: 落定后后台预取相邻排序（拖动/点击前已备好）
+                onNeighborVisible = { sel -> if (sel != null) onFirstLoad(topic.url, sel) },
+                // 1.373: 过场落定才允许加载（见 settledSort 注释）
+                onSettled = { sel -> settledSort = sel },
             ) { sel ->
                 val selKey = "${topic.url}#${sel ?: topic.url}"
                 val selState = feedStates[selKey]
@@ -757,10 +791,10 @@ private fun TopicFeedOverlay(
         }
         }
     }
-    // 首次进入 / 切换排序：无缓存才加载
-    LaunchedEffect(topic.url, selectedSort) {
-        val key = "${topic.url}#${selectedSort ?: topic.url}"
-        if (!feedStates.containsKey(key)) onFirstLoad(topic.url, selectedSort)
+    // 首次进入 / 切换排序：无缓存才加载（1.373: 等排序 Tab 过场落定后才发请求）
+    LaunchedEffect(topic.url, settledSort) {
+        val key = "${topic.url}#${settledSort ?: topic.url}"
+        if (!feedStates.containsKey(key)) onFirstLoad(topic.url, settledSort)
     }
 }
 

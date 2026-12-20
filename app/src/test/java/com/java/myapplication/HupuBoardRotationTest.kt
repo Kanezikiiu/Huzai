@@ -97,4 +97,47 @@ class HupuBoardRotationTest {
         val after = HupuBoardRotation.drawUnused(used, 1, Random(99))
         assertEquals(1, after.size)
     }
+
+    // ---------- 1.380：限定候选池（热帖来源版块自定义） ----------
+
+    @Test
+    fun `候选池不足 3 个时首屏抽全部所选 不重复不越界`() {
+        val sub2 = listOf("/all-nba", "/all-lol")
+        repeat(20) { i ->
+            val got = HupuBoardRotation.draw(sub2, emptyList(), 3, Random(i))
+            assertEquals(2, got.size)
+            assertEquals(2, got.toSet().size)
+            assertTrue(got.all { it in sub2 })
+        }
+        val sub1 = listOf("/all-nba")
+        repeat(5) { i ->
+            assertEquals(sub1, HupuBoardRotation.draw(sub1, sub1, 3, Random(i)))
+        }
+    }
+
+    @Test
+    fun `限定候选池时不会抽到池外版块且尽量避开上次组合`() {
+        val sub = listOf("/a", "/b", "/c", "/d", "/e")
+        var last = emptyList<String>()
+        repeat(30) { i ->
+            val got = HupuBoardRotation.draw(sub, last, 3, Random(i * 7 + 1))
+            assertEquals(3, got.size)
+            assertTrue(got.all { it in sub })
+            if (last.isNotEmpty()) assertNotEquals(last.toSet(), got.toSet())
+            last = got
+        }
+    }
+
+    @Test
+    fun `上滑续页只在限定池内轮转 用完重置也不出池`() {
+        val sub = listOf("/a", "/b")
+        val used = mutableSetOf<String>()
+        val first = HupuBoardRotation.drawUnused(sub, used, 1, Random(1))
+        val second = HupuBoardRotation.drawUnused(sub, used, 1, Random(2))
+        assertEquals(setOf("/a", "/b"), setOf(first.first(), second.first()))
+        val third = HupuBoardRotation.drawUnused(sub, used, 1, Random(9))
+        assertEquals(1, third.size)
+        assertTrue(third.all { it in sub })
+        assertTrue(used.all { it in sub })
+    }
 }

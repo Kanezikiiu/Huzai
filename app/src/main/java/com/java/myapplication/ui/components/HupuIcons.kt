@@ -31,6 +31,11 @@ private const val FULLSCREEN_PATH =
     "M7,14H5v5h5v-2H7V14zM5,10h2V7h3V5H5V10zM17,17h-3v2h5v-5h-2V17zM14,5v2h3v3h2V5H14z"
 private const val FULLSCREEN_EXIT_PATH =
     "M5,16h3v3h2v-5H5V16zM8,8H5v2h5V5H8V8zM14,19h2v-3h3v-2h-5V19zM16,8V5h-2v5h5V8H16z"
+private const val PICTURE_IN_PICTURE_PATH =
+    "M19,11h-8v6h8v-6zM23,19V4.98C23,3.88 22.1,3 21,3H3c-1.1,0 -2,0.88 -2,1.98V19c0,1.1 0.9,2 2,2h18c1.1,0 2,-0.9 2,-2zM21,19.02H3V4.97h18v14.05z"
+// 1.377 加载失败页：Material cloud_off 24px（云断开 = 网络不可用）
+private const val CLOUD_OFF_PATH =
+    "M19.35,10.04C18.67,6.59 15.64,4 12,4c-1.48,0 -2.85,0.43 -4.01,1.17l1.46,1.46C10.21,6.23 11.08,6 12,6c3.04,0 5.5,2.46 5.5,5.5v0.5H19c1.66,0 3,1.34 3,3 0,1.13 -0.64,2.11 -1.56,2.62l1.45,1.45C23.16,18.16 24,16.68 24,15c0,-2.64 -2.05,-4.78 -4.65,-4.96zM3,5.27l2.75,2.74C2.56,8.15 0,10.77 0,14c0,3.31 2.69,6 6,6h11.73l2,2L21,20.73 4.27,4 3,5.27zM7.73,10l8,8H6c-2.21,0 -4,-1.79 -4,-4s1.79,-4 4,-4h1.73z"
 private const val LOCK_PATH =
     "M18,8h-1V6c0,-2.76 -2.24,-5 -5,-5S7,3.24 7,6v2H6c-1.1,0 -2,0.9 -2,2v10c0,1.1 0.9,2 2,2h12c1.1,0 2,-0.9 2,-2V10C20,8.9 19.1,8 18,8zM12,17c-1.1,0 -2,-0.9 -2,-2s0.9,-2 2,-2s2,0.9 2,2S13.1,17 12,17zM15.1,8H8.9V6c0,-1.71 1.39,-3.1 3.1,-3.1s3.1,1.39 3.1,3.1V8z"
 private const val LOCK_OPEN_PATH =
@@ -233,6 +238,14 @@ object HupuIcons {
     /** 播放器·退出全屏（Material fullscreen_exit 24px） */
     val FullscreenExit: ImageVector = materialIcon(name = "HupuIcons.FullscreenExit") {
         addPath(fill = SolidColor(Color.Black), pathData = addPathNodes(FULLSCREEN_EXIT_PATH))
+    }
+    /** 1.374 画中画浮窗（Material picture_in_picture_alt 24px：大屏右下角小窗） */
+    val PictureInPicture: ImageVector = materialIcon(name = "HupuIcons.PictureInPicture") {
+        addPath(fill = SolidColor(Color.Black), pathData = addPathNodes(PICTURE_IN_PICTURE_PATH))
+    }
+    /** 1.377 加载失败页（Material cloud_off 24px：云断开 = 网络不可用） */
+    val CloudOff: ImageVector = materialIcon(name = "HupuIcons.CloudOff") {
+        addPath(fill = SolidColor(Color.Black), pathData = addPathNodes(CLOUD_OFF_PATH))
     }
     /** 播放器·锁定（Material lock 24px） */
     val Lock: ImageVector = materialIcon(name = "HupuIcons.Lock") {

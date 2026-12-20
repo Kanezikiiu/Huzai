@@ -24,6 +24,8 @@ object HupuPrefs {
     private const val KEY_HISTORY = "browsing_history_v1"
     private const val KEY_SCORE_GAMES = "score_games_v1"
     private const val KEY_SCORE_COMMON_HIDDEN = "score_common_hidden_v1"
+    private const val KEY_ZONE_CATEGORIES = "zone_categories_v1"
+    private const val KEY_HOT_BOARDS = "hot_boards_v1"
     private const val KEY_FILTER_KEYWORDS = "filter_keywords_v1"
     private const val KEY_BLACKLIST = "blacklist_v1"
     private const val KEY_THREAD_AUTHORS = "thread_authors_v1"
@@ -451,6 +453,95 @@ object HupuPrefs {
         if (!hasCustomScoreGames()) return all
         val byId = all.associate { it.first to it }
         return loadScoreGames().mapNotNull { byId[it] }
+    }
+
+    // ---------- 1.377 专区频道自定义（镜像首页/评分频道自定义；收藏专区固定第 1 位不参与） ----------
+    /** 版本号：专区类别保存后 +1，专区页观察到变化即刷新横滑条 */
+    var zoneCategoriesVersion by mutableIntStateOf(0)
+        private set
+
+    /** 是否自定义过专区频道（区分「未配置=全部类别」与「配置过」） */
+    fun hasCustomZoneCategories(): Boolean = prefs.contains(KEY_ZONE_CATEGORIES)
+
+    /** 已选专区类别 id（有序，保存顺序 = 专区页横滑条顺序；不含收藏专区） */
+    fun loadZoneCategories(): List<String> {
+        val json = prefs.getString(KEY_ZONE_CATEGORIES, null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(json)
+            (0 until arr.length()).mapNotNull { i -> arr.optString(i).takeIf { it.isNotEmpty() } }.distinct()
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    /** 保存专区类别 id 列表（保存合法 id；空串丢弃、重复去重） */
+    fun saveZoneCategories(list: List<String>) {
+        val arr = JSONArray()
+        list.filter { it.isNotBlank() }.distinct().forEach { arr.put(it) }
+        prefs.edit().putString(KEY_ZONE_CATEGORIES, arr.toString()).apply()
+        zoneCategoriesVersion++
+    }
+
+    /** 恢复默认：清除自定义，专区页回到全部类别（官方顺序） */
+    fun clearZoneCategories() {
+        prefs.edit().remove(KEY_ZONE_CATEGORIES).apply()
+        zoneCategoriesVersion++
+    }
+
+    /**
+     * 专区页实际显示的类别：
+     *  · 未自定义 → 全部（服务器返回的官方顺序）；
+     *  · 已自定义 → 按保存顺序取仍存在的类别（失效/未知 id 忽略）；
+     *  · 自定义结果为空（例如同步来空表或 id 全部失效）→ 兜底回全部，避免专区页一个类别都没有
+     *    （收藏专区可能不存在，不能把它当唯一底）。
+     */
+    fun effectiveZoneCategories(all: List<HupuCategory>): List<HupuCategory> {
+        if (!hasCustomZoneCategories()) return all
+        return orderZoneCategories(loadZoneCategories(), all).ifEmpty { all }
+    }
+
+    // ---------- 1.380 热帖来源版块自定义（首页「热帖」只从勾选的池子版块里聚合） ----------
+    /** 版本号：热帖来源版块保存后 +1，首页观察到变化即按新来源重载 */
+    var hotBoardsVersion by mutableIntStateOf(0)
+        private set
+
+    /** 是否自定义过热帖来源版块（未配置 = 全部池子版块，保持原行为） */
+    fun hasCustomHotBoards(): Boolean = prefs.contains(KEY_HOT_BOARDS)
+
+    /** 已勾选的热帖来源版块 path（有序；展示/抽取前会按已知池子过滤） */
+    fun loadHotBoards(): List<String> {
+        val json = prefs.getString(KEY_HOT_BOARDS, null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(json)
+            (0 until arr.length()).mapNotNull { i -> arr.optString(i).takeIf { it.isNotEmpty() } }.distinct()
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    /** 保存热帖来源版块 path 列表（去空、去重、去重保序） */
+    fun saveHotBoards(list: List<String>) {
+        val arr = JSONArray()
+        list.filter { it.isNotBlank() }.distinct().forEach { arr.put(it) }
+        prefs.edit().putString(KEY_HOT_BOARDS, arr.toString()).apply()
+        hotBoardsVersion++
+    }
+
+    /** 恢复默认：清除自定义，热帖从全部池子版块聚合 */
+    fun clearHotBoards() {
+        prefs.edit().remove(KEY_HOT_BOARDS).apply()
+        hotBoardsVersion++
+    }
+
+    /**
+     * 1.380：首页热帖实际使用的候选版块池：
+     *  · 未自定义 → [known] 全部（官方顺序，保持原行为）；
+     *  · 已自定义 → 按 [known] 顺序保留有效 path（未知/失效丢弃）；
+     *  · 自定义结果为空（空表/全失效）→ 兜底回全部 [known]，不会出现「0 个来源」。
+     */
+    fun effectiveHotBoards(known: List<String>): List<String> {
+        if (!hasCustomHotBoards()) return known
+        return filterHotBoards(loadHotBoards(), known).ifEmpty { known }
     }
 
     // ---------- 浏览流关键词过滤（我的→浏览流设置） ----------
@@ -1389,4 +1480,30 @@ internal fun seedMissingScoreGames(
         cur.add(id)
     }
     return cur
+}
+
+/**
+ * 1.377：按保存的 id 顺序从全量专区类别里挑出实际显示的列表（纯函数，便于单测）。
+ * 规则：按 [saved] 顺序；未知 id 丢弃；重复 id 只保留第一次出现；不修改 [all] 的顺序。
+ */
+internal fun orderZoneCategories(saved: List<String>, all: List<HupuCategory>): List<HupuCategory> {
+    if (saved.isEmpty() || all.isEmpty()) return emptyList()
+    val byId = all.associateBy { it.cateId }
+    val seen = HashSet<String>()
+    val out = ArrayList<HupuCategory>(saved.size)
+    for (id in saved) {
+        if (id.isEmpty() || !seen.add(id)) continue
+        byId[id]?.let { out.add(it) }
+    }
+    return out
+}
+
+/**
+ * 1.380：热帖来源版块过滤（纯函数，便于单测）。
+ * 只保留 [known] 池子里的 path，按 [known] 的官方顺序输出（抽取本身随机，顺序仅用于稳定展示/计数/同步）。
+ */
+internal fun filterHotBoards(saved: List<String>, known: List<String>): List<String> {
+    if (saved.isEmpty() || known.isEmpty()) return emptyList()
+    val keep = saved.toHashSet()
+    return known.filter { it in keep }
 }
