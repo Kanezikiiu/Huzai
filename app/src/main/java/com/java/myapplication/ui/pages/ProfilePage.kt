@@ -17,11 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 
@@ -46,6 +41,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -124,7 +120,7 @@ fun ProfilePage(modifier: Modifier = Modifier) {
                     // 1.107: 发帖（未登录时提示，不打开编辑页）
                     // 1.223: 升级为与返回键同源的液态玻璃按钮（同款落影 + 按压手感）
                     LiquidIconButton(
-                        icon = HupuIcons.Edit,
+                        icon = HupuIcons.HmPaintbrush,
                         contentDescription = "发帖",
                         onClick = {
                             if (HupuAccount.profile == null) com.java.myapplication.ui.components.HuzaiToast.show("请先在「我的」页登录")
@@ -145,7 +141,7 @@ fun ProfilePage(modifier: Modifier = Modifier) {
                         },
                     ) {
                         LiquidIconButton(
-                            icon = HupuIcons.BellOutlined,
+                            icon = HupuIcons.HmBell,
                             contentDescription = "消息",
                             onClick = { if (!profilePageOpen()) msgEpoch++ },
                         )
@@ -204,7 +200,7 @@ fun ProfilePage(modifier: Modifier = Modifier) {
                             }
                         } else {
                             Icon(
-                                Icons.Rounded.Person,
+                                HupuIcons.HmPerson,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(24.dp),
@@ -216,7 +212,7 @@ fun ProfilePage(modifier: Modifier = Modifier) {
                             }
                         }
                         Icon(
-                            Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            HupuIcons.HmChevronRight,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -228,13 +224,13 @@ fun ProfilePage(modifier: Modifier = Modifier) {
                 ProfileGroup {
                     // 1.378: 三个频道自定义收进「自定义事项」二级页（与「默认事项」并列）
                     SettingRow(
-                        icon = HupuIcons.Tune,
+                        icon = HupuIcons.HmSliders,
                         title = "自定义事项",
                         subtitle = "首页 · 专区 · 评分频道 · 热帖来源",
                         onClick = { if (!profilePageOpen()) customEpoch++ },
                     )
                     SettingRow(
-                        icon = HupuIcons.Sort,
+                        icon = HupuIcons.HmSort,
                         title = "默认事项",
                         subtitle = "默认启动页 · 专区排序 · 回复排序 · 评分排序",
                         onClick = { if (!profilePageOpen()) defaultSortEpoch++ },
@@ -245,7 +241,7 @@ fun ProfilePage(modifier: Modifier = Modifier) {
                 ProfileGroupLabel("过滤与屏蔽")
                 ProfileGroup {
                     SettingRow(
-                        icon = HupuIcons.FilterSliders,
+                        icon = HupuIcons.HmEyeSlash,
                         title = "过滤与屏蔽",
                         subtitle = "关键词过滤 · " + if (blacklistCount > 0) "已拉黑 $blacklistCount 人" else "黑名单",
                         onClick = { if (!profilePageOpen()) filterBlockEpoch++ },
@@ -256,9 +252,11 @@ fun ProfilePage(modifier: Modifier = Modifier) {
                 ProfileGroupLabel("显示与阅读")
                 ProfileGroup {
                     SettingRow(
-                        icon = HupuIcons.DarkMode,
+                        icon = HupuIcons.HmSun,
                         title = "显示与阅读",
                         subtitle = "外观 · 阅读字号 · 屏幕刷新率",
+                        // 1.387：太阳中心圆比其余图标偏小，放大到 24dp 统一视觉体量
+                        iconSize = 24.dp,
                         onClick = { if (!profilePageOpen()) displayEpoch++ },
                     )
                 }
@@ -267,26 +265,26 @@ fun ProfilePage(modifier: Modifier = Modifier) {
                 ProfileGroupLabel("其他")
                 ProfileGroup {
                     SettingRow(
-                        icon = HupuIcons.History,
+                        icon = HupuIcons.HmHistory,
                         title = "浏览记录",
                         subtitle = "最近浏览的帖子",
                         onClick = { if (!profilePageOpen()) historyEpoch++ },
                     )
                     SettingRow(
-                        icon = HupuIcons.Sync,
+                        icon = HupuIcons.HmSync,
                         title = "数据同步",
                         subtitle = "同一 WiFi 下多设备互传关键词 / 黑名单 / 频道设置",
                         onClick = { if (!profilePageOpen()) syncEpoch++ },
                     )
                     SettingRow(
-                        icon = HupuIcons.Info,
+                        icon = HupuIcons.HmInfo,
                         title = "关于",
                         subtitle = aboutVersionLabel() + " · 隐私协议 / 开源许可 / 免责声明",
                         onClick = { if (!profilePageOpen()) aboutEpoch++ },
                     )
                     if (prof != null) {
                         SettingRow(
-                            icon = HupuIcons.Logout,
+                            icon = HupuIcons.HmPower,
                             title = "退出登录",
                             subtitle = "清除登录凭据并返回未登录状态",
                             onClick = { logoutAsk = true },
@@ -438,6 +436,8 @@ private fun SettingRow(
     title: String,
     subtitle: String,
     onClick: () -> Unit,
+    /** 1.387：个别 HarmonyOS 字形中心偏小，可按视觉体量微调（默认 22dp） */
+    iconSize: Dp = 22.dp,
 ) {
     Row(
         Modifier
@@ -446,14 +446,14 @@ private fun SettingRow(
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(22.dp))
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(iconSize))
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(title, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)
             Text(subtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Icon(
-            Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            HupuIcons.HmChevronRight,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )

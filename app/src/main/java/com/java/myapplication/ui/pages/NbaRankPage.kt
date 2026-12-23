@@ -67,6 +67,7 @@ import com.java.myapplication.ui.components.ChipAutoCenterRow
 import com.java.myapplication.ui.components.ChipSlot
 import com.java.myapplication.ui.components.SecondaryPage
 import com.java.myapplication.ui.components.SortBar
+import com.java.myapplication.ui.components.TabSlideSection
 import com.java.myapplication.ui.components.rememberChipAutoCenter
 import com.java.myapplication.ui.glass.FrostedHeaderLayout
 import com.java.myapplication.ui.theme.isAppDarkTheme
@@ -137,12 +138,25 @@ internal fun NbaRankOverlay(
     // 也不会因为清空-重建而闪一下。首次进入某个 tab 仍会走一次加载。
     val rendered = remember { androidx.compose.runtime.mutableStateMapOf<String, List<NbaRankTable>>() }
     var lastTabKey by remember { mutableStateOf("") }
-    val tabKey = "${mode}_${standKey}_${rankKey}_$metric"
+    val currentSpec = NbaPageSpec(mode, standKey, rankKey, metric)
+    val tabKey = currentSpec.key
 
     var loading by remember { mutableStateOf(true) }
     var failed by remember { mutableStateOf(false) }
     var entered by remember { mutableStateOf(false) }
 
+
+    suspend fun fetchNba(spec: NbaPageSpec): List<NbaRankTable> = when {
+        spec.mode == 0 -> {
+            val all = repo.nbaStandings(spec.standKey == "division")
+            if (spec.standKey == "division") all
+            else all.filter {
+                it.title.startsWith(if (spec.standKey == "east") "东部" else "西部")
+            }.ifEmpty { all }
+        }
+        spec.rankKey == "players" -> listOfNotNull(repo.nbaPlayerStats(spec.metric))
+        else -> listOfNotNull(repo.nbaTeamStats())
+    }
 
     LaunchedEffect(mode, standKey, rankKey, metric) {
         // 本页第一次加载（从评分页进来）：用户此刻看的是骨架，直接建表即可
@@ -159,17 +173,7 @@ internal fun NbaRankOverlay(
         }
         loading = true
 
-        val loaded: List<NbaRankTable> = when {
-            mode == 0 -> {
-                val all = repo.nbaStandings(standKey == "division")
-                if (standKey == "division") all
-                else all.filter {
-                    it.title.startsWith(if (standKey == "east") "东部" else "西部")
-                }.ifEmpty { all }
-            }
-            rankKey == "players" -> listOfNotNull(repo.nbaPlayerStats(metric))
-            else -> listOfNotNull(repo.nbaTeamStats())
-        }
+        val loaded = fetchNba(currentSpec)
         // 后台预热列宽（Paint 测量），界面组合时零测量
         if (loaded.isNotEmpty()) {
             val d = density.density
@@ -202,6 +206,19 @@ internal fun NbaRankOverlay(
         if (loaded.isEmpty()) failed = true
     }
 
+    fun retryTab(spec: NbaPageSpec) {
+        scope.launch {
+            failed = false
+            loading = true
+            val retried = fetchNba(spec)
+            rendered[spec.key] = retried
+            loading = false
+            if (retried.isEmpty()) failed = true
+        }
+    }
+
+    val navBottom = androidx.compose.foundation.layout.WindowInsets.navigationBars
+        .asPaddingValues().calculateBottomPadding()
 
     FrostedHeaderLayout(
         modifier = Modifier
@@ -216,108 +233,124 @@ internal fun NbaRankOverlay(
             Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
+                .verticalScroll(rememberScrollState())
                 .padding(top = topInset)
-                .padding(horizontal = 16.dp),
+                .padding(bottom = 20.dp + navBottom),
         ) {
-            // ---------- 固定头部 ----------
-            Spacer(Modifier.height(4.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Chip(text = "战绩排名", selected = mode == 0, onClick = { mode = 0 })
-                Chip(text = "数据排名", selected = mode == 1, onClick = { mode = 1 })
-            }
-            Spacer(Modifier.height(8.dp))
-            if (mode == 0) {
-                SortBar(
-                    sorts = listOf(
-                        SortTab(0, "东部", "east"),
-                        SortTab(1, "西部", "west"),
-                        SortTab(2, "按赛区", "division"),
-                    ),
-                    selected = standKey,
-                    hPad = 0.dp,
-                    bottomPad = 0.dp,
-                    onSelect = { standKey = it },
-                )
-            } else {
-                SortBar(
-                    sorts = listOf(
-                        SortTab(0, "球员", "players"),
-                        SortTab(1, "球队", "teams"),
-                    ),
-                    selected = rankKey,
-                    hPad = 0.dp,
-                    bottomPad = 0.dp,
-                    onSelect = { rankKey = it },
-                )
-                if (rankKey == "players") {
+            // 1.399：按层级拆分的页面过场 —— 一级 Tab 固定，只让「二级 Tab + 下方内容」滑动；
+            // 二级 Tab 固定，只让「指标条 + 表格」滑动；指标固定，只让表格滑动。
+            // 所有层都不接手势，表格自身仍可左右滑动查看列。
+            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                Column(Modifier.fillMaxWidth()) {
+                    Spacer(Modifier.height(4.dp))
+                    NbaModeRow(mode = mode, onModeChange = { mode = it })
                     Spacer(Modifier.height(8.dp))
-                    val metricCenter = rememberChipAutoCenter()
-                    val metricIdx = NBA_PLAYER_METRICS.indexOfFirst { it.key == metric }
-                    ChipAutoCenterRow(
-                        center = metricCenter,
-                        selectedIndex = metricIdx,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        NBA_PLAYER_METRICS.forEachIndexed { i, m ->
-                            ChipSlot(metricCenter, i) {
-                                Chip(
-                                    text = m.label,
-                                    selected = metric == m.key,
-                                    onClick = { metric = m.key },
+                }
+            }
+            // 一级切换：二级 Tab + 下方全部内容参与滑动，一级 Tab 不动
+            TabSlideSection(
+                targetState = mode,
+                tabIndex = { it },
+                modifier = Modifier.fillMaxWidth(),
+            ) { modePage ->
+                Column(Modifier.fillMaxWidth()) {
+                    // 二级 Tab（固定在当前页面内，不参与二级 / 三级切换动画）
+                    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                        if (modePage == 0) {
+                            SortBar(
+                                sorts = listOf(
+                                    SortTab(0, "东部", "east"),
+                                    SortTab(1, "西部", "west"),
+                                    SortTab(2, "按赛区", "division"),
+                                ),
+                                selected = standKey,
+                                hPad = 0.dp,
+                                bottomPad = 0.dp,
+                                glass = true,
+                                onSelect = { standKey = it },
+                            )
+                        } else {
+                            SortBar(
+                                sorts = listOf(
+                                    SortTab(0, "球员", "players"),
+                                    SortTab(1, "球队", "teams"),
+                                ),
+                                selected = rankKey,
+                                hPad = 0.dp,
+                                bottomPad = 0.dp,
+                                glass = true,
+                                onSelect = { rankKey = it },
+                            )
+                        }
+                    }
+                    if (modePage == 0) {
+                        // 二级切换：只有表格参与滑动（一级 / 二级 Tab 都不动）
+                        TabSlideSection(
+                            targetState = standKey,
+                            tabIndex = { sk -> NBA_STAND_ORDER.indexOf(sk).coerceAtLeast(0) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { sk ->
+                            val spec = NbaPageSpec(0, sk, rankKey, metric)
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                                Spacer(Modifier.height(10.dp))
+                                NbaRankTableSlot(
+                                    spec = spec,
+                                    currentKey = tabKey,
+                                    tables = rendered[spec.key],
+                                    failed = failed,
+                                    onRetry = { retryTab(spec) },
                                 )
                             }
                         }
-                    }
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-
-            // ---------- 表格区（骨架 / 失败 / 虚拟化表格） ----------
-            Box(Modifier.fillMaxSize()) {
-                when {
-                    loading && !rendered.containsKey(tabKey) -> NbaTableSkeleton()
-                    failed -> Column(
-                        Modifier.fillMaxWidth().padding(top = 48.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Text("加载失败", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(
-                            "点击重试",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .clickable {
-                                    scope.launch {
-                                        failed = false
-                                        loading = true
-                                        val retried = when {
-                                            mode == 0 -> repo.nbaStandings(standKey == "division")
-                                            rankKey == "players" -> listOfNotNull(repo.nbaPlayerStats(metric))
-                                            else -> listOfNotNull(repo.nbaTeamStats())
+                    } else {
+                        // 二级切换（球员 / 球队）：指标条 + 表格一起滑动，二级 Tab 本身不动
+                        TabSlideSection(
+                            targetState = rankKey,
+                            tabIndex = { rk -> if (rk == "players") 0 else 1 },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { rk ->
+                            Column(Modifier.fillMaxWidth()) {
+                                if (rk == "players") {
+                                    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                                        Column(Modifier.fillMaxWidth()) {
+                                            // 1.413：指标 chip 自身上下各 4dp（前后 Spacer 相应减 4dp，总高不变）给按压形变留余量
+                                            Spacer(Modifier.height(4.dp))
+                                            NbaMetricRow(metric = metric, onMetricChange = { metric = it })
+                                            Spacer(Modifier.height(6.dp))
                                         }
-                                        rendered[tabKey] = retried
-                                        loading = false
-                                        if (retried.isEmpty()) failed = true
+                                    }
+                                    // 三级指标切换：只有表格参与滑动，指标条不动
+                                    TabSlideSection(
+                                        targetState = metric,
+                                        tabIndex = { m ->
+                                            NBA_PLAYER_METRICS.indexOfFirst { it.key == m }.coerceAtLeast(0)
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) { m ->
+                                        val spec = NbaPageSpec(1, standKey, "players", m)
+                                        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                                            NbaRankTableSlot(
+                                                spec = spec,
+                                                currentKey = tabKey,
+                                                tables = rendered[spec.key],
+                                                failed = failed,
+                                                onRetry = { retryTab(spec) },
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    val spec = NbaPageSpec(1, standKey, "teams", metric)
+                                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                                        Spacer(Modifier.height(10.dp))
+                                        NbaRankTableSlot(
+                                            spec = spec,
+                                            currentKey = tabKey,
+                                            tables = rendered[spec.key],
+                                            failed = failed,
+                                            onRetry = { retryTab(spec) },
+                                        )
                                     }
                                 }
-                                .padding(horizontal = 16.dp, vertical = 8.dp),
-                        )
-                    }
-                    else -> {
-                        // 已缓存的 tab 全部参与组合（保留其滚动/排序状态），
-                        // 非当前的只跳过绘制 —— 于是切换是"同一帧换画面"，零构建成本。
-                        rendered.forEach { (k, list) ->
-                            val visible = k == tabKey
-                            Box(
-                                Modifier
-                                    .fillMaxSize()
-                                    .zIndex(if (visible) 1f else 0f)
-                                    .drawWithContent { if (visible) drawContent() },
-                            ) {
-                                NbaTablesView(list, sortable = k.startsWith("1_"))
                             }
                         }
                     }
@@ -326,6 +359,84 @@ internal fun NbaRankOverlay(
         }
     }
 }
+
+/** 1.399：NBA 数据页一级 Tab 行（战绩排名 / 数据排名）—— 固定，不参与页面切换动画 */
+@Composable
+private fun NbaModeRow(mode: Int, onModeChange: (Int) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Chip(text = "战绩排名", selected = mode == 0, glass = true) { onModeChange(0) }
+        Chip(text = "数据排名", selected = mode == 1, glass = true) { onModeChange(1) }
+    }
+}
+
+/** 1.399：NBA 数据页三级指标条（仅球员榜）—— 固定，只切表格时不参与动画 */
+@Composable
+private fun NbaMetricRow(metric: String, onMetricChange: (String) -> Unit) {
+    val metricCenter = rememberChipAutoCenter()
+    val metricIdx = NBA_PLAYER_METRICS.indexOfFirst { it.key == metric }
+    ChipAutoCenterRow(
+        center = metricCenter,
+        selectedIndex = metricIdx,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        NBA_PLAYER_METRICS.forEachIndexed { i, m ->
+            ChipSlot(metricCenter, i) {
+                Box(Modifier.padding(vertical = 4.dp)) {
+                    Chip(
+                        text = m.label,
+                        selected = metric == m.key,
+                        glass = true,
+                        onClick = { onMetricChange(m.key) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 1.399：某一页（战绩 / 球员指标 / 球队）的表格内容区，按数据缓存显示表格 / 失败 / 骨架 */
+@Composable
+private fun NbaRankTableSlot(
+    spec: NbaPageSpec,
+    currentKey: String,
+    tables: List<NbaRankTable>?,
+    failed: Boolean,
+    onRetry: () -> Unit,
+) {
+    when {
+        tables != null -> NbaTablesContent(tables, sortable = spec.key.startsWith("1_"))
+        spec.key == currentKey && failed -> Column(
+            Modifier.fillMaxWidth().padding(top = 48.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("加载失败", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                "点击重试",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .clickable(onClick = onRetry)
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+        }
+        else -> NbaTableSkeleton()
+    }
+}
+
+/** 1.398：NBA 数据页一次切换的目标快照 */
+private data class NbaPageSpec(
+    val mode: Int,
+    val standKey: String,
+    val rankKey: String,
+    val metric: String,
+) {
+    val key: String get() = "${mode}_${standKey}_${rankKey}_$metric"
+}
+
+private val NBA_STAND_ORDER = listOf("east", "west", "division")
 
 private val RANK_W: Dp = 34.dp
 private val NAME_W: Dp = 96.dp
@@ -344,21 +455,24 @@ private const val HEAD_SP = 12.5f
  * - `LazyColumn` 只组合可见行（行数再多也不卡）；
  * - 每张表的表头用 `stickyHeader` 吸顶。
  */
+/**
+ * 1.399：NBA / 足球数据页的表格主体（无内部纵向滚动、无 Tab 头）。
+ * 页面级纵向滚动由外层统一负责；这里只拼表格卡片，横滑状态仍按表独立保留。
+ */
 @Composable
-internal fun NbaTablesView(
+internal fun NbaTablesContent(
     tables: List<NbaRankTable>,
     sortable: Boolean,
 ) {
     if (tables.isEmpty()) return
     val density = LocalDensity.current
 
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
         val containerW = maxWidth
         val fontScale = density.fontScale
         val widthMap = remember(tables, containerW, fontScale) {
             tables.map { t -> computeWidths(t, containerW, density.density, fontScale) }
         }
-        val totalW = widthMap.maxOfOrNull { ws -> ws.fold(0.dp) { a, d -> a + d } } ?: containerW
         // 1.319：改成「白卡 + 细描边 + 行分隔线 + 斑马纹」——
         // 之前的整块灰底（#EEF0F3）既不贴合全站 iOS 风格，字也压不住。
         val dark = isAppDarkTheme()
@@ -369,29 +483,17 @@ internal fun NbaTablesView(
         val zebraColor = MaterialTheme.colorScheme.onSurface.copy(alpha = if (dark) 0.035f else 0.022f)
         val tableShape = RoundedCornerShape(18.dp)
 
-        // 1.280：**整页纵向滚动 + 单一横向滚动容器**。
-        // 每张表各自一张卡片（圆角 + 独立间距），「按赛区」的 6 张表因此是分开的，
-        // 而不是拼成一张大表。
-        // 1.298：底部不再用 navigationBarsPadding（那会在导航条上方硬切一刀，
-        // 看起来像导航条后面垫了一块不透明的色带）。改为把导航条高度算进
-        // **内容底部留白**：表格可以滚到导航条下面，最后一行仍然清得开。
-        val navBottom = androidx.compose.foundation.layout.WindowInsets.navigationBars
-            .asPaddingValues().calculateBottomPadding()
         Column(
-            Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = 20.dp + navBottom),
+            Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             tables.forEachIndexed { ti, table ->
                 // 1.284：**每张表各自的横向滚动状态**。
-                // 之前所有表共用一个 ScrollState → 滑动任意一张，其他表跟着动。
                 val hScroll = remember(ti) { ScrollState(0) }
                 val widths = widthMap[ti]
                 val nameIdx = table.headers.indexOfFirst {
                     it == "队名" || it == "球员" || it == "球队"
-                }.let { if (it >= 0) it else 1}
+                }.let { if (it >= 0) it else 1 }
 
                 var sortCol by remember(ti) { mutableIntStateOf(-1) }
                 var sortDesc by remember(ti) { mutableStateOf(true) }
@@ -443,7 +545,6 @@ internal fun NbaTablesView(
                                     }
                                 }
                             }
-                            // 表头下细分隔线
                             Box(
                                 Modifier
                                     .fillMaxWidth()
@@ -454,7 +555,6 @@ internal fun NbaTablesView(
                                 Row(
                                     Modifier
                                         .height(ROW_H)
-                                        // 斑马纹：奇数行加一层极淡底色，长表更好扫读
                                         .background(if (ri % 2 == 1) zebraColor else androidx.compose.ui.graphics.Color.Transparent),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
@@ -464,12 +564,10 @@ internal fun NbaTablesView(
                                             width = widths.getOrElse(i) { NUM_W } +
                                                 if (i == sortCol && sortable && table.sortable) arrowW else 0.dp,
                                             alignStart = i == nameIdx,
-                                            // 1.321：与足球数据表格保持一致 —— 不加粗
                                             bold = false,
                                         )
                                     }
                                 }
-                                // 行分隔线（最后一行不画）
                                 if (ri != rows.lastIndex) {
                                     Box(
                                         Modifier

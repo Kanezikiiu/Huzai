@@ -31,8 +31,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import com.java.myapplication.ui.components.Chip
+import com.java.myapplication.ui.components.LiquidSearchField
+import com.java.myapplication.ui.components.TabSlideContent
 import com.java.myapplication.ui.components.animateChipCenterTo
 import com.java.myapplication.ui.components.chipBarClip
+import com.java.myapplication.ui.components.rememberTabSwipeState
+import com.java.myapplication.ui.components.tabSwipeSwitch
+import com.java.myapplication.ui.components.tabSwipeTargetIndex
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -155,14 +160,11 @@ internal fun DeclarePickerSheet(
             ) {
                 items(DECLARE_OPTIONS, key = { it.first }) { (value, label) ->
                     val on = value == current
+                    // 1.415：选中条目不铺主题色底，只保留右侧对勾
                     Row(
                         Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(
-                                if (on) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
-                                else Color.Transparent
-                            )
                             .clickable { onPick(value) }
                             .padding(horizontal = 12.dp, vertical = 13.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -170,8 +172,7 @@ internal fun DeclarePickerSheet(
                         Text(
                             label,
                             fontSize = 15.sp,
-                            fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.weight(1f),
                         )
                         if (on) {
@@ -236,29 +237,13 @@ internal fun TagPickerSheet(
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                 )
             }
-            OutlinedTextField(
-                colors = huzaiFieldColors(container = false),
+            LiquidSearchField(
                 value = query,
                 onValueChange = { query = it },
+                placeholder = "搜索话题",
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp)
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
-                placeholder = { Text("搜索话题", fontSize = 14.sp) },
-                leadingIcon = {
-                    Icon(Icons.Rounded.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                },
-                trailingIcon = {
-                    if (query.isNotEmpty()) {
-                        IconButton(onClick = { query = "" }) {
-                            Icon(Icons.Rounded.Close, contentDescription = "清空", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(22.dp),
-                textStyle = LocalTextStyle.current.copy(fontSize = 14.sp),
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
             )
             val data = list
             if (data == null) {
@@ -276,14 +261,11 @@ internal fun TagPickerSheet(
                 ) {
                     items(data, key = { it.id }) { tg ->
                         val on = selectedIds.contains(tg.id)
+                        // 1.415：选中条目不铺主题色底，只保留右侧对勾
                         Row(
                             Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(
-                                    if (on) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
-                                    else Color.Transparent
-                                )
                                 .clickable { onToggle(tg) }
                                 .padding(horizontal = 10.dp, vertical = 11.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -291,8 +273,7 @@ internal fun TagPickerSheet(
                             Text(
                                 "#${tg.name}",
                                 fontSize = 15.sp,
-                                fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.weight(1f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -337,7 +318,10 @@ internal fun PostTopicSheet(
         var query by remember { mutableStateOf("") }
         var cates by remember { mutableStateOf<List<HupuPostApi.Cate>>(emptyList()) }
         var cateId by remember { mutableStateOf<Int?>(null) }
-        var topics by remember { mutableStateOf<List<HupuPostApi.Topic>?>(null) }
+        // 1.393：分类专区按 cateId 各自缓存 → 左右滑动切换时旧页保持原列表、新页先显示加载态再回填；
+        // 搜索态仍用独立的 searchTopics。
+        var cateTopics by remember { mutableStateOf<Map<Int, List<HupuPostApi.Topic>>>(emptyMap()) }
+        var searchTopics by remember { mutableStateOf<List<HupuPostApi.Topic>?>(null) }
         var zones by remember { mutableStateOf<List<HupuPostApi.Zone>>(emptyList()) }
         var pickedTopic by remember { mutableStateOf<HupuPostApi.Topic?>(null) }
         // 1.224g：全量专区表（本地搜索用）。
@@ -345,6 +329,16 @@ internal fun PostTopicSheet(
         // 于是首个字符输入后要等一次整树网络往返，期间列表还停在旧内容（真机反馈「慢悠悠」）。
         var allTopics by remember { mutableStateOf<List<HupuPostApi.Topic>?>(null) }
         val repo = remember { HupuRepository() }
+        // 1.393：分类序列 + 左右滑动切换（与三大页 / 搜索结果面板同款）
+        val cateTabs = remember(cates) { cates.map { it.id } }
+        val cateSwipeState = rememberTabSwipeState()
+        fun swipeCate(delta: Int) {
+            // 搜索态下结果跨全部专区，不受分类过滤 → 不启用横滑切换
+            if (query.isNotBlank()) return
+            val cur = cateTabs.indexOf(cateId)
+            val next = tabSwipeTargetIndex(cur, delta, cateTabs.size) ?: return
+            cateId = cateTabs[next]
+        }
 
         // 1.224j：预热全量专区表（与分类拉取并行；不阻塞后续搜索）
         LaunchedEffect(Unit) {
@@ -389,18 +383,20 @@ internal fun PostTopicSheet(
                 //    绝不再把上一个分类的列表留在屏幕上；
                 //  · 本地匹配同步算（预热已完成时零延迟），服务端结果到达后合并 —— 不再等网络才出屏。
                 val l = allTopics
-                topics = if (l != null) filterTopicsByKeyword(l, kw) else null
+                searchTopics = if (l != null) filterTopicsByKeyword(l, kw) else null
                 pickedTopic = null
                 zones = emptyList()
                 val remote = runCatching { HupuPostApi.searchTopics(kw) }.getOrNull().orEmpty()
                 val local = filterTopicsByKeyword(allTopics.orEmpty(), kw)
-                topics = (local + remote).distinctBy { it.id }
+                searchTopics = (local + remote).distinctBy { it.id }
             } else {
                 val cid = cateId ?: return@LaunchedEffect
-                topics = null
-                topics = HupuPostApi.topicsByCate(cid)
                 pickedTopic = null
                 zones = emptyList()
+                // 已缓存的分类直接显示；未缓存才请求，切走再切回无需重新等网络
+                if (cateTopics.containsKey(cid)) return@LaunchedEffect
+                val loaded = HupuPostApi.topicsByCate(cid)
+                cateTopics = cateTopics + (cid to loaded)
             }
         }
         // 选中专区 → 拉子专区
@@ -470,30 +466,14 @@ internal fun PostTopicSheet(
                     }
                 }
             } else {
-                // 搜索框
-                OutlinedTextField(
-                    colors = huzaiFieldColors(container = false),
+                // 搜索框（1.414：液态玻璃）
+                LiquidSearchField(
                     value = query,
                     onValueChange = { query = it },
+                    placeholder = "搜索专区",
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
-                        .clip(RoundedCornerShape(22.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
-                    placeholder = { Text("搜索专区", fontSize = 14.sp) },
-                    leadingIcon = {
-                        Icon(Icons.Rounded.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    },
-                    trailingIcon = {
-                        if (query.isNotEmpty()) {
-                            IconButton(onClick = { query = "" }) {
-                                Icon(Icons.Rounded.Close, contentDescription = "清空", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(22.dp),
-                    textStyle = LocalTextStyle.current.copy(fontSize = 14.sp),
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
                 )
                 // 分类 chips（搜索时隐藏）
                 // 1.224n：由「自绘 Text 胶囊」改为与「搜索结果页专区面板」同款的玻璃 Chip，
@@ -509,85 +489,132 @@ internal fun PostTopicSheet(
                         modifier = Modifier
                             .fillMaxWidth()
                             // 裁剪边界退到 8dp，给首个/末个 chip 的浮起阴影留空间（内容仍从 16dp 起）
-                            .chipBarClip()
-                            .padding(bottom = 8.dp),
+                            .chipBarClip(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         items(cates, key = { it.id }) { c ->
-                            Chip(text = c.name, selected = cateId == c.id) { cateId = c.id }
+                            Box(Modifier.padding(vertical = 4.dp)) {
+                                Chip(text = c.name, selected = cateId == c.id, glass = true) { cateId = c.id }
+                            }
                         }
                     }
                 }
                 // 专区列表
-                LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+                // 1.393：按大类左右跟手滑动切换（与三大页 / 搜索结果面板同款）；
+                // 搜索态下结果跨全部分类，自动停用横滑
+                val curCate = cateId
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .then(
+                            if (query.isBlank() && curCate != null) Modifier.tabSwipeSwitch(
+                                onPrevious = { swipeCate(-1) },
+                                onNext = { swipeCate(1) },
+                                state = cateSwipeState,
+                            ) else Modifier
+                        ),
                 ) {
-                    val list = topics
-                    if (list == null) {
-                        item {
-                            Box(Modifier.fillMaxWidth().padding(vertical = 40.dp), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator()
-                            }
-                        }
-                    } else if (list.isEmpty()) {
-                        item {
-                            Box(Modifier.fillMaxWidth().padding(vertical = 40.dp), contentAlignment = Alignment.Center) {
-                                Text("没有找到专区", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
+                    if (curCate == null) {
+                        // 分类还没回来：搜索态仍直接展示搜索结果；否则转圈
+                        PostTopicList(
+                            list = if (query.isNotBlank()) searchTopics else null,
+                            selectedTopicId = selectedTopicId,
+                            onPick = { pickedTopic = it },
+                        )
                     } else {
-                        items(list, key = { it.id }) { t ->
-                            val on = t.id == selectedTopicId
-                            Row(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(if (on) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f) else Color.Transparent)
-                                    .clickable { pickedTopic = t }
-                                    .padding(horizontal = 10.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                if (t.logo != null) {
-                                    AsyncImage(
-                                        model = t.logo,
-                                        contentDescription = null,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .clip(RoundedCornerShape(8.dp)),
-                                    )
-                                    Spacer(Modifier.width(10.dp))
-                                }
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        t.name,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    if (!t.desc.isNullOrBlank()) {
-                                        Text(
-                                            t.desc,
-                                            fontSize = 11.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                }
-                                if (!t.count.isNullOrBlank()) {
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        "${t.count}帖",
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
+                        TabSlideContent(
+                            targetState = curCate,
+                            tabIndex = { id -> cateTabs.indexOf(id).coerceAtLeast(0) },
+                            modifier = Modifier.fillMaxSize(),
+                            swipeState = cateSwipeState,
+                            pageStates = cateTabs,
+                        ) { cate ->
+                            PostTopicList(
+                                list = if (query.isNotBlank()) searchTopics else cateTopics[cate],
+                                selectedTopicId = selectedTopicId,
+                                onPick = { pickedTopic = it },
+                            )
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 1.393：发帖专区选择器里的大类专区列表（从 PostTopicSheet 抽出，分类左右滑动时每页各自渲染） */
+@Composable
+private fun PostTopicList(
+    list: List<HupuPostApi.Topic>?,
+    selectedTopicId: Int?,
+    onPick: (HupuPostApi.Topic) -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+    ) {
+        if (list == null) {
+            item {
+                Box(Modifier.fillMaxWidth().padding(vertical = 40.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+            }
+        } else if (list.isEmpty()) {
+            item {
+                Box(Modifier.fillMaxWidth().padding(vertical = 40.dp), contentAlignment = Alignment.Center) {
+                    Text("没有找到专区", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        } else {
+            items(list, key = { it.id }) { t ->
+                val on = t.id == selectedTopicId
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (on) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f) else Color.Transparent)
+                        .clickable { onPick(t) }
+                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (t.logo != null) {
+                        AsyncImage(
+                            model = t.logo,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(8.dp)),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            t.name,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (!t.desc.isNullOrBlank()) {
+                            Text(
+                                t.desc,
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    if (!t.count.isNullOrBlank()) {
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "${t.count}帖",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }

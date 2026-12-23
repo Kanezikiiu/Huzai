@@ -4,6 +4,7 @@ import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -45,9 +47,14 @@ import androidx.compose.ui.zIndex
 import com.java.myapplication.data.HupuBoardRotation
 import com.java.myapplication.data.HupuPrefs
 import com.java.myapplication.ui.components.CenteredTopBar
-import com.java.myapplication.ui.components.LiquidIconButton
+import com.java.myapplication.ui.components.HelpDialog
+import com.java.myapplication.ui.components.HelpSection
+import com.java.myapplication.ui.components.HupuIcons
 import com.java.myapplication.ui.components.SecondaryPage
+import com.java.myapplication.ui.components.pressScale
+import com.java.myapplication.ui.components.rememberInstantPressScale
 import com.java.myapplication.ui.components.tapGuard
+import com.java.myapplication.ui.glass.LiquidGlassCapsule
 import com.java.myapplication.ui.glass.LiquidGlassDialog
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -75,6 +82,7 @@ fun HotBoardsPickerPage(onClose: () -> Unit) {
         onDispose { if (pageEntered) { pageEntered = false; SecondaryPage.exit() } }
     }
     var closing by remember { mutableStateOf(false) }
+    var helpOpen by remember { mutableStateOf(false) }
     LaunchedEffect(closing) {
         if (closing) {
             if (pageEntered) { pageEntered = false; SecondaryPage.exit() }
@@ -83,6 +91,11 @@ fun HotBoardsPickerPage(onClose: () -> Unit) {
         }
     }
     PredictiveBackHandler { events ->
+        if (helpOpen && !closing) {
+            events.collect { }
+            helpOpen = false
+            return@PredictiveBackHandler
+        }
         if (closing) {
             events.collect { }
             return@PredictiveBackHandler
@@ -151,13 +164,13 @@ fun HotBoardsPickerPage(onClose: () -> Unit) {
                         fontSize = 14.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Spacer(Modifier.width(4.dp))
-                    LiquidIconButton(
-                        icon = Icons.Rounded.Refresh,
-                        contentDescription = "重置版块",
-                        onClick = { resetAsk = true },
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Spacer(Modifier.width(8.dp))
+                    // 1.390：重置 + 说明合并为一体式玻璃胶囊（与帖子详情页顶栏删除/编辑同款）
+                    // 1.393：升级为液态玻璃胶囊（高光层 + 立体玻璃面）
+                    LiquidGlassCapsule {
+                        HotBoardTopAction(Icons.Rounded.Refresh, "重置版块") { resetAsk = true }
+                        HotBoardTopAction(HupuIcons.HmHelp, "说明") { helpOpen = true }
+                    }
                 },
             )
             Column(
@@ -166,14 +179,7 @@ fun HotBoardsPickerPage(onClose: () -> Unit) {
                     .padding(horizontal = 16.dp)
                     .padding(top = 4.dp),
             ) {
-                Text(
-                    "首页热帖只从下方勾选版块的热帖中随机聚合，至少保留 1 个。",
-                    fontSize = 12.sp,
-                    lineHeight = 18.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 6.dp),
-                )
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(4.dp))
                 LazyColumn(
                     contentPadding = PaddingValues(bottom = 140.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -191,6 +197,19 @@ fun HotBoardsPickerPage(onClose: () -> Unit) {
                 }
             }
         }
+        if (helpOpen) {
+            HelpDialog(
+                backdrop = backdrop,
+                title = "说明",
+                sections = listOf(
+                    HelpSection(
+                        heading = "热帖来源",
+                        body = "首页热帖只从下方勾选版块的热帖中随机聚合，至少保留 1 个。",
+                    ),
+                ),
+                onDismiss = { helpOpen = false },
+            )
+        }
         if (resetAsk) {
             LiquidGlassDialog(
                 backdrop = backdrop,
@@ -202,6 +221,28 @@ fun HotBoardsPickerPage(onClose: () -> Unit) {
                 onDismiss = { resetAsk = false },
             )
         }
+    }
+}
+
+/** 1.390：顶栏小动作按钮（裸图标 + 即时按压缩放；由外层胶囊承载，样式对齐帖子详情顶栏） */
+@Composable
+private fun HotBoardTopAction(icon: ImageVector, desc: String, onClick: () -> Unit) {
+    val (trigger, scale) = rememberInstantPressScale()
+    Box(
+        Modifier
+            .size(38.dp)
+            .then(trigger)
+            .pressScale(scale)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(interactionSource = null, indication = null) { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            icon,
+            contentDescription = desc,
+            tint = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.size(20.dp),
+        )
     }
 }
 

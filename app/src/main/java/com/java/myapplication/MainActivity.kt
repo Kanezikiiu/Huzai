@@ -32,11 +32,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.automirrored.rounded.List
-import androidx.compose.material.icons.rounded.Person
-import androidx.compose.material.icons.rounded.Star
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -63,6 +58,7 @@ import com.java.myapplication.data.HupuUpdateResult
 import com.java.myapplication.ui.glass.GlassBottomTabs
 import com.java.myapplication.ui.glass.GlassSearchFab
 import com.java.myapplication.ui.glass.GlassTab
+import com.java.myapplication.ui.components.HupuIcons
 import com.java.myapplication.ui.components.SecondaryPage
 import com.java.myapplication.ui.components.autoHideScroll
 import com.java.myapplication.ui.components.rememberAutoHideBarState
@@ -398,13 +394,15 @@ fun PocketLedgerApp() {
                 // Row 内让胶囊吃掉剩余宽度
                 modifier = Modifier.weight(1f)
             ) {
+                // 1.386：底部导航图标换成 HarmonyOS Symbol（未选中线性版 / 选中填充版）
                 val tabs = listOf(
-                    Triple("首页", Icons.Rounded.Home, "首页"),
-                    Triple("专区", Icons.AutoMirrored.Rounded.List, "专区"),
-                    Triple("评分", Icons.Rounded.Star, "评分"),
-                    Triple("我的", Icons.Rounded.Person, "我的")
+                    Triple("首页", HupuIcons.HmHome to HupuIcons.HmHomeFill, "首页"),
+                    Triple("专区", HupuIcons.HmGrid to HupuIcons.HmGridFill, "专区"),
+                    Triple("评分", HupuIcons.HmStar to HupuIcons.HmStarFill, "评分"),
+                    Triple("我的", HupuIcons.HmPerson to HupuIcons.HmPersonFill, "我的")
                 )
-                tabs.forEachIndexed { index, (label, icon, desc) ->
+                tabs.forEachIndexed { index, (label, iconPair, desc) ->
+                    val icon = if (selectedTab == index) iconPair.second else iconPair.first
                     GlassTab(onClick = { selectedTab = index }) {
                         // 1.131: 图标下移 2dp / 文字上移 2dp（真机验收微调）；
                         // 文字显式取 onSurface——Tab 栏不在 Surface 内，默认 LocalContentColor

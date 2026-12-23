@@ -9,6 +9,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -71,6 +72,8 @@ fun GlassSearchFab(
                 },
                 onDrawSurface = { drawRect(containerColor) },
             )
+            // 1.391c：裁回圆形，避免 InteractiveHighlight 的方形按下高光露出方角
+            .clip(CircleShape)
             .clickable(
                 interactionSource = null,
                 indication = null,
@@ -83,7 +86,7 @@ fun GlassSearchFab(
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            HupuIcons.SearchOutlined,
+            HupuIcons.HmSearch,
             contentDescription = "搜索",
             modifier = Modifier.size(24.dp),
             tint = MaterialTheme.colorScheme.onSurface,

@@ -58,6 +58,7 @@ import androidx.compose.ui.zIndex
 import com.java.myapplication.data.HupuMatchDay
 import com.java.myapplication.data.HupuPrefs
 import com.java.myapplication.ui.components.Chip
+import com.java.myapplication.ui.components.LiquidSearchField
 import com.java.myapplication.ui.components.HupuIcons
 import com.java.myapplication.ui.components.SecondaryPage
 import com.java.myapplication.ui.components.SheetGrabber
@@ -308,70 +309,27 @@ internal fun TeamFilterSheet(
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                // 搜索框（两个分段共用，切段时清空）
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(42.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f))
-                        .padding(horizontal = 14.dp),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            HupuIcons.SearchOutlined,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        BasicTextField(
-                            value = query,
-                            onValueChange = { query = it },
-                            singleLine = true,
-                            // 1.309：**光标偏上**的修复。
-                            // Android 字体自带上下留白（includeFontPadding），BasicTextField 在
-                            // 固定高度的胶囊里按基线排版时，这块留白会把光标顶偏。
-                            // 这里补齐垂直度量：lineHeight 与字号成比例，行高居中，去掉字体留白。
-                            textStyle = TextStyle(
-                                fontSize = 14.sp,
-                                lineHeight = 20.sp,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                platformStyle = androidx.compose.ui.text.PlatformTextStyle(
-                                    includeFontPadding = false,
-                                ),
-                                lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(
-                                    alignment = androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center,
-                                    trim = androidx.compose.ui.text.style.LineHeightStyle.Trim.None,
-                                ),
-                            ),
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            modifier = Modifier.weight(1f),
-                            decorationBox = { inner ->
-                                if (query.isEmpty()) {
-                                    Text(
-                                        if (segment == 0) "搜索项目" else "搜索队伍 / 选手",
-                                        fontSize = 14.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                                    )
-                                }
-                                inner()
-                            },
-                        )
-                        if (query.isNotEmpty()) {
-                            Text(
-                                "✕",
-                                fontSize = 14.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .clickable { query = "" }
-                                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                            )
-                        }
-                    }
-                }
+                // 搜索框（两个分段共用，切段时清空）—— 1.414：液态玻璃搜索框
+                LiquidSearchField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = if (segment == 0) "搜索项目" else "搜索队伍 / 选手",
+                    modifier = Modifier.fillMaxWidth(),
+                    height = 42.dp,
+                    fontSize = 14.sp,
+                    leadingIconSize = 16.dp,
+                    // 1.309：固定行高 + 去掉字体上下留白，避免 42dp 胶囊里光标偏上
+                    textStyle = TextStyle(
+                        lineHeight = 20.sp,
+                        platformStyle = androidx.compose.ui.text.PlatformTextStyle(
+                            includeFontPadding = false,
+                        ),
+                        lineHeightStyle = androidx.compose.ui.text.style.LineHeightStyle(
+                            alignment = androidx.compose.ui.text.style.LineHeightStyle.Alignment.Center,
+                            trim = androidx.compose.ui.text.style.LineHeightStyle.Trim.None,
+                        ),
+                    ),
+                )
                 // 列表
                 val emptyNow = if (segment == 0) catShown.isEmpty() else teamShown.isEmpty()
                 if (emptyNow) {

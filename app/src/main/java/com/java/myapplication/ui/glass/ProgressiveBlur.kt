@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -103,6 +104,16 @@ half4 main(float2 coord) {
 internal val LocalTabActive = compositionLocalOf { true }
 
 /**
+ * 1.391：当前页面可供顶栏圆钮采样的「内容层」backdrop。
+ *
+ * 由 [FrostedHeaderLayout] 提供：只把当前可见页的内容层挂到记录层上，
+ * 顶栏本身在记录层之外（兄弟节点），顶栏圆钮读取它做 drawBackdrop（模糊/折射）时
+ * 不会采到自己；非当前 Tab、没有该骨架的页面、或**用户关闭了顶栏渐进模糊**时为 null，
+ * 按钮 / Tab 退回不采样内容的渐变玻璃底（顶栏本来就是不透明底色，不再出现突兀的折射）。
+ */
+internal val LocalGlassBackdrop = compositionLocalOf<Backdrop?> { null }
+
+/**
  * 1.198：**浮空顶栏 + 内容滚动到其下方**的统一骨架（四个主页 / 二级页共用）。
  *
  * 结构（关键是「顶栏与内容层互为兄弟」）：
@@ -140,12 +151,22 @@ internal fun FrostedHeaderLayout(
     val useBlur = enabled && active
 
     val density = LocalDensity.current
-    val backdrop = rememberLayerBackdrop()
+    // 1.391b：记录层先铺不透明页面底色再画内容（与底栏搜索圆钮的根 backdrop 同源），
+    // 否则顶栏圆钮采样到的透明区域会让 blur/vibrancy 失去底色、文字轮廓更显眼。
+    val headerBg = MaterialTheme.colorScheme.background
+    val backdrop = rememberLayerBackdrop {
+        drawRect(headerBg)
+        drawContent()
+    }
     var headerPx by remember { mutableIntStateOf(0) }
     val topInset = with(density) { headerPx.toDp() }
 
     Box(modifier) {
-        // ① 内容层：全屏，供顶栏采样（顶栏是它的兄弟节点 → 不会自采样）
+        // ① 内容层：全屏，供顶栏背景与顶栏圆钮采样（顶栏是它的兄弟节点 → 不会自采样）
+        // 1.416：只在「渐进模糊开关开启 且 本页是当前 Tab」时记录该层。
+        // 关闭开关后顶栏是不透明底色，若仍让圆钮 / Tab 采样后方滚动内容，会出现与栏体不一致的
+        // 模糊 / 折射；此时不记录，按钮与 Tab 改走 glassFallbackFill（平滑渐变玻璃底），同时省掉
+        // 一整层全屏离屏记录的开销。
         Box(
             Modifier
                 .fillMaxSize()
@@ -184,7 +205,15 @@ internal fun FrostedHeaderLayout(
             }
             // 必须用 Column 包住：header 里通常是「标题栏 + 话题条 + 排序条」多个组件，
             // 直接放进 Box 会变成互相重叠的兄弟节点（真机表现为三行糊在一起）。
-            Column { header() }
+            Column {
+                CompositionLocalProvider(
+                    // 1.416：只在渐进模糊实际开启时提供内容层 backdrop ——
+                    // 关闭时顶栏按钮 / Tab / 搜索框不折射滚动内容，自动退回渐变玻璃底。
+                    LocalGlassBackdrop provides if (useBlur) backdrop else null,
+                ) {
+                    header()
+                }
+            }
         }
     }
 }

@@ -975,30 +975,36 @@ fun ScorePage(
                 .fillMaxWidth()
                 // 1.197：裁剪边界退到 8dp，给首个/末个 chip 的浮起阴影留空间（内容仍从 16dp 起）
                 .chipBarClip()
-                .padding(bottom = 10.dp),
+                // 1.413：与首页一致 —— 上下总留白 10dp 不变，其中 8dp 分给每个 chip 自身
+                .padding(bottom = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             // 1.192: 「虎扑评分」可在设置页隐藏
             if (showCommon) {
             item(key = "common") {
-                Chip(
-                    text = "虎扑评分",
-                    selected = commonOpen,
-                ) {
-                    if (commonOpen) return@Chip
-                    commonOpen = true
-                    // 1.373: 只切目标。过场期间若还没有主题数据 → 骨架（见下方 when 的 commonSubjects.isEmpty()），
-                    // 等 260ms 过场落定后 LaunchedEffect(settledTab) 才真正发加载请求
+                Box(Modifier.padding(vertical = 4.dp)) {
+                    Chip(
+                        text = "虎扑评分",
+                        selected = commonOpen,
+                        glass = true,
+                    ) {
+                        if (commonOpen) return@Chip
+                        commonOpen = true
+                        // 1.373: 只切目标。过场期间若还没有主题数据 → 骨架（见下方 when 的 commonSubjects.isEmpty()），
+                        // 等 260ms 过场落定后 LaunchedEffect(settledTab) 才真正发加载请求
+                    }
                 }
             }
             }
             items(effectiveGames, key = { it.first }) { (id, name) ->
-                Chip(text = name, selected = !commonOpen && selectedGame == id) {
-                    if (!commonOpen && selectedGame == id) return@Chip
-                    commonOpen = false
-                    selectedGame = id
-                    // 1.373: 加载态不在这里置位（原来置在 loadingGame 上会被邻页预取顶掉）：
-                    // 过场期间目标页因未落定直接显示骨架；落定后由 onSettled + LaunchedEffect(settledTab) 接管
+                Box(Modifier.padding(vertical = 4.dp)) {
+                    Chip(text = name, selected = !commonOpen && selectedGame == id, glass = true) {
+                        if (!commonOpen && selectedGame == id) return@Chip
+                        commonOpen = false
+                        selectedGame = id
+                        // 1.373: 加载态不在这里置位（原来置在 loadingGame 上会被邻页预取顶掉）：
+                        // 过场期间目标页因未落定直接显示骨架；落定后由 onSettled + LaunchedEffect(settledTab) 接管
+                    }
                 }
             }
 }

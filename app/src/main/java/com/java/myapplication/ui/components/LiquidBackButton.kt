@@ -20,12 +20,21 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.java.myapplication.ui.glass.buttonBorder
-import com.java.myapplication.ui.glass.buttonFill
+import com.java.myapplication.ui.glass.LocalGlassBackdrop
+import com.java.myapplication.ui.glass.glassFallbackFill
+import com.java.myapplication.ui.glass.glassSurfaceColor
 import com.java.myapplication.ui.glass.liquidElevation
 import com.java.myapplication.ui.glass.liquidPressTransform
 import com.java.myapplication.ui.glass.rememberLiquidHighlight
+import com.java.myapplication.ui.glass.topBarGlassBorder
 import com.java.myapplication.ui.theme.isAppDarkTheme
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.effects.vibrancy
+import com.kyant.backdrop.highlight.Highlight
+import com.kyant.backdrop.shadow.Shadow
+import com.kyant.shapes.Capsule
 
 /**
  * 1.209：项目统一的「返回按钮」——液态玻璃圆底 + 与「关注」按钮同源的液体按压手感。
@@ -67,6 +76,32 @@ internal fun LiquidIconButton(
 ) {
     val dark = isAppDarkTheme()
     val highlight = rememberLiquidHighlight()
+    // 1.391：顶栏圆钮改为真 Liquid Glass ——
+    // · 页面若有可安全采样的内容层 backdrop（FrostedHeaderLayout 的当前页内容层）：
+    //   复用底栏搜索圆钮同一套 vibrancy + blur(8dp) + lens(24dp) + 半透明面；
+    // · 少数未挂记录层的页面：退回半透明渐变玻璃底，不再是完全不透明的 [buttonFill]。
+    val glassBackdrop = LocalGlassBackdrop.current
+    val surface = if (glassBackdrop != null) {
+        Modifier.drawBackdrop(
+            backdrop = glassBackdrop,
+            shape = { Capsule() },
+            effects = {
+                vibrancy()
+                // 1.391b：顶栏按钮直径只有搜索圆钮的 5/8，沿用 8dp 模糊会透出文字轮廓；
+                // 加大模糊并把折射半径按按钮尺寸收小，文字经过时只剩柔和色块，不再是"透明塑料"。
+                blur(14f.dp.toPx())
+                lens(15f.dp.toPx(), 15f.dp.toPx())
+            },
+            // 1.395：关闭 drawBackdrop 自带的贴边白高光与投影 —— 它们的边缘亮暗不均，
+            // 会在深色 / 亮色背景上分别造成「白边不均匀」和「对角像缺角」。这里只取
+            // blur + lens + vibrancy + 玻璃面，轮廓交给外层统一的 topBarGlassBorder。
+            highlight = { Highlight.Default.copy(alpha = 0f) },
+            shadow = { Shadow.Default.copy(alpha = 0f) },
+            onDrawSurface = { drawRect(glassSurfaceColor(dark)) },
+        )
+    } else {
+        Modifier.background(glassFallbackFill(dark), CircleShape)
+    }
     Box(
         modifier
             .size(size)
@@ -74,9 +109,11 @@ internal fun LiquidIconButton(
             .liquidPressTransform(highlight)
             // 1.223: 落影 —— 顶栏按钮从页面「浮」起来（真机反馈：此前只是平面玻璃底，显扁）
             .liquidElevation(CircleShape, dark)
+            .then(surface)
+            // 1.391c：必须保留圆形裁剪 —— InteractiveHighlight 的按下高光是整块方形 drawRect，
+            // 没有 clip 时按下/拖动会溢出一个方形高光底（真机反馈）。
             .clip(CircleShape)
-            .background(buttonFill(dark))
-            .border(0.6.dp, buttonBorder(dark), CircleShape)
+            .border(0.75.dp, topBarGlassBorder(dark), CircleShape)
             .clickable(
                 enabled = enabled,
                 interactionSource = null,
@@ -89,6 +126,9 @@ internal fun LiquidIconButton(
             .then(highlight.gestureModifier),
         contentAlignment = Alignment.Center,
     ) {
+        // 1.395：不再自绘局部高光 / 内描边 —— 那些不对称的白色亮斑与亮弧在暗背景上会变成
+        // 不均匀白边、在亮背景上又让另外两个对角显得发灰像缺角。轮廓统一交给顶栏描边，
+        // 面层由 drawBackdrop（或回退渐变底）提供，四周观感保持一致。
         if (busy) {
             CircularProgressIndicator(
                 modifier = Modifier.size(iconSize),

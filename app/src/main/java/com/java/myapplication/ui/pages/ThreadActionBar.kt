@@ -110,7 +110,7 @@ internal fun ThreadActionBar(
             arrangement = Arrangement.Start,
         ) {
             Icon(
-                HupuIcons.Edit,
+                HupuIcons.HmEdit,
                 contentDescription = null,
                 tint = onSurface,
                 modifier = Modifier.size(17.dp),
@@ -124,19 +124,28 @@ internal fun ThreadActionBar(
         //   评论气泡 20x20 (0.69) → 19dp ｜拇指 22x20 (0.76) → 18dp
         //   星形     13.8x16.1 (0.39) → 25dp ｜分享箭头 17x14 (0.41) → 25dp
         // 实心块铺满画布、线性图标留白多，同一 dp 下线性图标会明显显小（真机两轮反馈确认）。
-        ActionItem(HupuIcons.Comment, formatCount(replyCount), false, Color.Unspecified, onJumpComments, iconSize = 19.dp)
-        ActionItem(HupuIcons.Light, formatCount(recommendCount), isRecommended, activeColor, onRecommend, iconSize = 18.dp)
+        // 1.387：四个动作图标统一换成 HarmonyOS Symbol（24 画布、同一线宽，内容盒 20~22）→
+        // 统一 21dp 即视觉等大；推荐/收藏选中时切换为填充字形并染主题色。
+        ActionItem(HupuIcons.HmCommentBubble, formatCount(replyCount), false, Color.Unspecified, onJumpComments, iconSize = 21.dp)
+        ActionItem(
+            if (isRecommended) HupuIcons.HmThumbsUpFill else HupuIcons.HmThumbsUp,
+            formatCount(recommendCount),
+            isRecommended,
+            activeColor,
+            onRecommend,
+            iconSize = 21.dp,
+        )
         // 收藏：官方不返回收藏数 → 不显示计数，改用「收藏 / 已收藏」文字表意；
         // ActionItem 固定 46dp 宽 + 图标/文字居中，两种文案下按钮尺寸完全一致（不跳动）
         ActionItem(
-            HupuIcons.StarRate,
+            if (isCollected) HupuIcons.HmStarFill else HupuIcons.HmStar,
             if (isCollected) "已收藏" else "收藏",
             isCollected,
             activeColor,
             onCollect,
-            iconSize = 25.dp,
+            iconSize = 21.dp,
         )
-        ActionItem(HupuIcons.IosShare, "分享", false, Color.Unspecified, onShare, iconSize = 25.dp)
+        ActionItem(HupuIcons.HmShareArrow, "分享", false, Color.Unspecified, onShare, iconSize = 21.dp)
     }
 }
 

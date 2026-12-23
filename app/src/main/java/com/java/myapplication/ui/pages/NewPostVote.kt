@@ -58,6 +58,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import com.java.myapplication.ui.components.huzaiFieldColors
+import com.java.myapplication.ui.components.LiquidTextField
 import com.java.myapplication.ui.components.HuzaiHalfSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -249,14 +250,15 @@ internal fun VoteCreateSheet(
             // 1.224o：**投票标题提到模式控件之上**。
             // 理由：标题是公共字段（单选 / 多选都只是"选项怎么选"，与标题无关），
             // 先填标题、再选模式、最后填选项，阅读与填写顺序更顺；切模式也不会打断标题。
-            OutlinedTextField(
-                colors = huzaiFieldColors(),
+            // 1.415：标题输入框改为液态玻璃风格
+            LiquidTextField(
                 value = voteTitle,
                 onValueChange = { if (it.length <= 50) voteTitle = it },
+                placeholder = "投票标题",
                 modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text("投票标题", fontSize = 15.sp) },
-                singleLine = true,
-                shape = RoundedCornerShape(12.dp),
+                height = 52.dp,
+                shape = RoundedCornerShape(16.dp),
+                fontSize = 15.sp,
             )
             Spacer(Modifier.height(12.dp))
             // 1.224n：单选 / 多选改为**与发帖页「类型」同款的分段控件**（iOS 式玻璃分段）。
@@ -308,14 +310,15 @@ internal fun VoteCreateSheet(
             Spacer(Modifier.height(12.dp))
             choices.forEachIndexed { i, c ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        colors = huzaiFieldColors(),
+                    // 1.415：投票选项输入框改为液态玻璃风格
+                    LiquidTextField(
                         value = c,
                         onValueChange = { choices[i] = it },
+                        placeholder = "选项 ${i + 1}",
                         modifier = Modifier.weight(1f),
-                        placeholder = { Text("选项 ${i + 1}", fontSize = 15.sp) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
+                        height = 50.dp,
+                        shape = RoundedCornerShape(16.dp),
+                        fontSize = 15.sp,
                     )
                     if (choices.size > 2) {
                         Spacer(Modifier.width(8.dp))

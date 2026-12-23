@@ -23,7 +23,9 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -69,6 +71,7 @@ import com.java.myapplication.ui.components.ChipAutoCenterRow
 import com.java.myapplication.ui.components.ChipSlot
 import com.java.myapplication.ui.components.SecondaryPage
 import com.java.myapplication.ui.components.SortBar
+import com.java.myapplication.ui.components.TabSlideSection
 import com.java.myapplication.ui.components.rememberChipAutoCenter
 import com.java.myapplication.ui.glass.FrostedHeaderLayout
 import com.java.myapplication.ui.theme.isAppDarkTheme
@@ -142,7 +145,8 @@ internal fun DqRankOverlay(
     val metric = if (mode == 1) personMetric else teamMetric
     // 1.298：积分榜与「球队榜指标」无关，key 里不该带 metric ——
     // 否则在球队榜切过指标后回到积分榜，会被当成新 tab 再拉一次网络。
-    val tabKey = "${comp.id}_${mode}" + if (mode == 0) "" else "_$metric"
+    val currentSpec = DqPageSpec(compIdx, mode, personMetric, teamMetric)
+    val tabKey = currentSpec.key
 
     val rendered = remember { mutableStateMapOf<String, DqSection>() }
     var lastTabKey by remember { mutableStateOf("") }
@@ -263,6 +267,39 @@ internal fun DqRankOverlay(
         }
     }
 
+    fun retryTab(spec: DqPageSpec) {
+        scope.launch {
+            failed = false
+            loading = true
+            rendered.remove(spec.key)
+            val compId = DQ_COMPETITIONS[spec.compIdx].id
+            val m = if (spec.mode == 1) spec.personMetric else spec.teamMetric
+            val json = when (spec.mode) {
+                0 -> DqRankApi.standing(compId)
+                1 -> DqRankApi.personRanking(compId, m)
+                else -> DqRankApi.teamRanking(compId, m)
+            }
+            val parsed = if (json == null) DqSection() else when (spec.mode) {
+                0 -> DqRankParser.parseStandingSection(json)
+                1 -> DqSection(tables = DqRankParser.parsePersonRanking(json))
+                else -> DqSection(tables = DqRankParser.parseTeamRanking(json))
+            }
+            if (parsed.tables.isNotEmpty() || parsed.stages.isNotEmpty()) {
+                if (json != null) DqDiskCache.write(spec.key, json)
+                DqRankCache.put(spec.key, parsed)
+                warmUp(parsed)
+                rendered[spec.key] = parsed
+                loading = false
+            } else {
+                failed = true
+                loading = false
+            }
+        }
+    }
+
+    val navBottom = androidx.compose.foundation.layout.WindowInsets.navigationBars
+        .asPaddingValues().calculateBottomPadding()
+
     FrostedHeaderLayout(
         modifier = Modifier
             .fillMaxSize()
@@ -274,113 +311,114 @@ internal fun DqRankOverlay(
             Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
+                .verticalScroll(rememberScrollState())
                 .padding(top = topInset)
-                .padding(horizontal = 16.dp),
+                .padding(bottom = 24.dp + navBottom),
         ) {
-            Spacer(Modifier.height(4.dp))
-
-            val compCenter = rememberChipAutoCenter()
-            ChipAutoCenterRow(
-                center = compCenter,
-                selectedIndex = compIdx,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                DQ_COMPETITIONS.forEachIndexed { i, c ->
-                    ChipSlot(compCenter, i) {
-                        Chip(text = c.name, selected = compIdx == i, onClick = { compIdx = i })
-                    }
+            // 1.399：按层级拆分的页面过场 —— 赛事（一级）固定，只让「榜单类型 + 下方内容」滑动；
+            // 榜单类型（二级）固定，只让「指标条 + 表格」滑动；指标固定，只让表格滑动。
+            // 所有层都不接手势，表格自身仍可左右滑动查看列。
+            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                Column(Modifier.fillMaxWidth()) {
+                    // 1.413：赛事玻璃 chip 自身上下各 4dp（前后 Spacer 相应缩减，总高不变）
+                    Spacer(Modifier.height(0.dp))
+                    DqCompRow(compIdx = compIdx, onCompChange = { compIdx = it })
+                    Spacer(Modifier.height(4.dp))
                 }
             }
-            Spacer(Modifier.height(8.dp))
-
-            SortBar(
-                sorts = listOf(
-                    SortTab(0, "积分榜", "standings"),
-                    SortTab(1, "球员榜", "players"),
-                    SortTab(2, "球队榜", "teams"),
-                ),
-                selected = when (mode) {
-                    0 -> "standings"
-                    1 -> "players"
-                    else -> "teams"
-                },
-                hPad = 0.dp,
-                bottomPad = 0.dp,
-                onSelect = { key ->
-                    mode = when (key) {
-                        "standings" -> 0
-                        "players" -> 1
-                        else -> 2
-                    }
-                },
-            )
-
-            if (mode != 0) {
-                val metrics = if (mode == 1) DQ_PERSON_METRICS else DQ_TEAM_METRICS
-                val current = if (mode == 1) personMetric else teamMetric
-                val mIdx = metrics.indexOfFirst { it.key == current }
-                val mCenter = rememberChipAutoCenter()
-                Spacer(Modifier.height(8.dp))
-                ChipAutoCenterRow(
-                    center = mCenter,
-                    selectedIndex = mIdx,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    metrics.forEachIndexed { i, m ->
-                        ChipSlot(mCenter, i) {
-                            Chip(text = m.label, selected = current == m.key, onClick = {
-                                if (mode == 1) personMetric = m.key else teamMetric = m.key
-                            })
-                        }
-                    }
-                }
-            }
-            Spacer(Modifier.height(10.dp))
-
-            Box(Modifier.fillMaxSize()) {
-                val current = rendered[tabKey]
-                when {
-                    // 1.295：先判失败；然后「只要没有内容就一定显示骨架」。
-                    // 之前的条件漏了「切 tab 时 loading 已被置回 false、而内容还没提交」这个窗口，
-                    // 那一瞬间三个分支都不命中 → 页面一片空白。
-                    failed -> FailureView(
-                        onRetry = {
-                            scope.launch {
-                                failed = false
-                                loading = true
-                                rendered.remove(tabKey)
-                                val json = when (mode) {
-                                    0 -> DqRankApi.standing(comp.id)
-                                    1 -> DqRankApi.personRanking(comp.id, metric)
-                                    else -> DqRankApi.teamRanking(comp.id, metric)
+            // 一级（赛事）切换：二级榜单类型 + 下方全部内容参与滑动，赛事条不动
+            TabSlideSection(
+                targetState = compIdx,
+                tabIndex = { it },
+                modifier = Modifier.fillMaxWidth(),
+            ) { compPage ->
+                Column(Modifier.fillMaxWidth()) {
+                    // 二级 Tab（积分榜 / 球员榜 / 球队榜）固定在当前页面内，不参与切换动画
+                    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                        SortBar(
+                            sorts = listOf(
+                                SortTab(0, "积分榜", "standings"),
+                                SortTab(1, "球员榜", "players"),
+                                SortTab(2, "球队榜", "teams"),
+                            ),
+                            selected = when (mode) {
+                                0 -> "standings"
+                                1 -> "players"
+                                else -> "teams"
+                            },
+                            hPad = 0.dp,
+                            bottomPad = 0.dp,
+                            glass = true,
+                            onSelect = { key ->
+                                mode = when (key) {
+                                    "standings" -> 0
+                                    "players" -> 1
+                                    else -> 2
                                 }
-                                val parsed = if (json == null) DqSection() else when (mode) {
-                                    0 -> DqRankParser.parseStandingSection(json)
-                                    1 -> DqSection(tables = DqRankParser.parsePersonRanking(json))
-                                    else -> DqSection(tables = DqRankParser.parseTeamRanking(json))
+                            },
+                        )
+                    }
+                    // 二级（榜单类型）切换：指标条（若有）+ 表格一起滑动，二级 Tab 本身不动
+                    TabSlideSection(
+                        targetState = mode,
+                        tabIndex = { it },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { modePage ->
+                        Column(Modifier.fillMaxWidth()) {
+                            if (modePage == 0) {
+                                val spec = DqPageSpec(compPage, 0, personMetric, teamMetric)
+                                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                                    Spacer(Modifier.height(12.dp))
+                                    DqRankTableSlot(
+                                        spec = spec,
+                                        currentKey = tabKey,
+                                        section = rendered[spec.key],
+                                        failed = failed,
+                                        onRetry = { retryTab(spec) },
+                                    )
                                 }
-                                if (parsed.tables.isNotEmpty() || parsed.stages.isNotEmpty()) {
-                                    if (json != null) DqDiskCache.write(tabKey, json)
-                                    DqRankCache.put(tabKey, parsed)
-                                    warmUp(parsed)
-                                    rendered[tabKey] = parsed
-                                    loading = false
-                                } else {
-                                    failed = true
-                                    loading = false
+                            } else {
+                                val currentMetric = if (modePage == 1) personMetric else teamMetric
+                                Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                                    Column(Modifier.fillMaxWidth()) {
+                                        // 1.413：指标玻璃 chip 自身上下各 4dp（前后 Spacer 相应缩减，总高不变）
+                                        Spacer(Modifier.height(4.dp))
+                                        DqMetricRow(
+                                            modePage = modePage,
+                                            personMetric = personMetric,
+                                            teamMetric = teamMetric,
+                                            onPersonMetricChange = { personMetric = it },
+                                            onTeamMetricChange = { teamMetric = it },
+                                        )
+                                        Spacer(Modifier.height(8.dp))
+                                    }
+                                }
+                                // 三级指标切换：只有表格参与滑动，指标条不动
+                                val metrics = if (modePage == 1) DQ_PERSON_METRICS else DQ_TEAM_METRICS
+                                TabSlideSection(
+                                    targetState = currentMetric,
+                                    tabIndex = { m ->
+                                        metrics.indexOfFirst { it.key == m }.coerceAtLeast(0)
+                                    },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) { m ->
+                                    val spec = if (modePage == 1) {
+                                        DqPageSpec(compPage, 1, personMetric = m, teamMetric = teamMetric)
+                                    } else {
+                                        DqPageSpec(compPage, 2, personMetric = personMetric, teamMetric = m)
+                                    }
+                                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                                        DqRankTableSlot(
+                                            spec = spec,
+                                            currentKey = tabKey,
+                                            section = rendered[spec.key],
+                                            failed = failed,
+                                            onRetry = { retryTab(spec) },
+                                        )
+                                    }
                                 }
                             }
-                        },
-                    )
-                    current == null -> NbaTableSkeleton()
-                    else -> {
-                        // 1.320：**所有赛事统一走同一套表格**。
-                        // 之前是"有淘汰赛 → DqMixedView（足球自己的表格）"、"纯积分表 → NbaTablesView
-                        // （NBA 的表格）"，两套样式/字重/列宽算法都不一样：
-                        //  · NBA 那套把「排名 / 球队」加粗 → 纯积分表看着更粗；
-                        //  · 两套的列宽算法不同 → 杯赛里队名被截断。
-                        // 现在统一用 DqMixedView（内部就是白卡表格 + 淘汰赛对阵卡）。
-                        DqMixedView(current)
+                        }
                     }
                 }
             }
@@ -388,28 +426,99 @@ internal fun DqRankOverlay(
     }
 }
 
-// ---------------------------------------------------------------------------
-// 杯赛视图：淘汰赛对阵卡（按阶段）+ 小组名次表
+/** 1.399：足球数据页一级赛事条（英超 / 西甲 / 德甲…）—— 固定，不参与页面切换动画 */
+@Composable
+private fun DqCompRow(compIdx: Int, onCompChange: (Int) -> Unit) {
+    val compCenter = rememberChipAutoCenter()
+    ChipAutoCenterRow(
+        center = compCenter,
+        selectedIndex = compIdx,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        DQ_COMPETITIONS.forEachIndexed { i, c ->
+            ChipSlot(compCenter, i) {
+                Box(Modifier.padding(vertical = 4.dp)) {
+                    Chip(text = c.name, selected = compIdx == i, glass = true, onClick = { onCompChange(i) })
+                }
+            }
+        }
+    }
+}
+
+/** 1.399：足球数据页三级指标条（球员榜 / 球队榜）—— 固定，只切表格时不参与动画 */
+@Composable
+private fun DqMetricRow(
+    modePage: Int,
+    personMetric: String,
+    teamMetric: String,
+    onPersonMetricChange: (String) -> Unit,
+    onTeamMetricChange: (String) -> Unit,
+) {
+    val metrics = if (modePage == 1) DQ_PERSON_METRICS else DQ_TEAM_METRICS
+    val current = if (modePage == 1) personMetric else teamMetric
+    val mIdx = metrics.indexOfFirst { it.key == current }
+    val mCenter = rememberChipAutoCenter()
+    ChipAutoCenterRow(
+        center = mCenter,
+        selectedIndex = mIdx,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        metrics.forEachIndexed { i, m ->
+            ChipSlot(mCenter, i) {
+                Box(Modifier.padding(vertical = 4.dp)) {
+                    Chip(text = m.label, selected = current == m.key, glass = true, onClick = {
+                        if (modePage == 1) onPersonMetricChange(m.key) else onTeamMetricChange(m.key)
+                    })
+                }
+            }
+        }
+    }
+}
+
+/** 1.399：足球数据某一页（赛事 × 榜单类型 × 指标）的内容区，按缓存显示表格 / 失败 / 骨架 */
+@Composable
+private fun DqRankTableSlot(
+    spec: DqPageSpec,
+    currentKey: String,
+    section: DqSection?,
+    failed: Boolean,
+    onRetry: () -> Unit,
+) {
+    when {
+        section != null -> DqMixedContent(section)
+        spec.key == currentKey && failed -> FailureView(onRetry = onRetry)
+        else -> NbaTableSkeleton()
+    }
+}
+
+/** 1.398：足球数据页一次切换的目标快照 */
+private data class DqPageSpec(
+    val compIdx: Int,
+    val mode: Int,
+    val personMetric: String,
+    val teamMetric: String,
+) {
+    val key: String
+        get() {
+            val id = DQ_COMPETITIONS[compIdx].id
+            val metric = if (mode == 1) personMetric else teamMetric
+            return "${id}_${mode}" + if (mode == 0) "" else "_$metric"
+        }
+}
+
 // ---------------------------------------------------------------------------
 @Composable
-private fun DqMixedView(section: DqSection) {
-    // 1.298：导航条高度算进 contentPadding（而不是给容器加 navigationBarsPadding），
-    // 内容可以滚到导航条下面 —— 导航条区域看到的是内容/页面底色本身，不再是色带。
-    val navBottom = androidx.compose.foundation.layout.WindowInsets.navigationBars
-        .asPaddingValues().calculateBottomPadding()
-    LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 24.dp + navBottom),
+private fun DqMixedContent(section: DqSection) {
+    Column(
+        Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         // 淘汰赛各阶段：一张卡一个阶段
-        items(section.stages.size) { i ->
-            val stage = section.stages[i]
+        section.stages.forEach { stage ->
             BracketStageCard(stage)
         }
-        // 小组/分区名次表
-        items(section.tables.size) { i ->
-            val table = section.tables[i]
+        // 小组 / 分区名次表
+        section.tables.forEach { table ->
             Column {
                 if (table.title.isNotBlank()) {
                     Text(

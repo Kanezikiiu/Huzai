@@ -38,6 +38,9 @@ import androidx.compose.material.icons.rounded.Refresh
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.java.myapplication.ui.glass.LiquidGlassDialog
+import com.java.myapplication.ui.glass.liquidElevation
+import com.java.myapplication.ui.glass.topBarGlassBorder
+import com.java.myapplication.ui.glass.topBarGlassSurface
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -346,7 +349,8 @@ private fun ScoreSelectedBar(
             .fillMaxWidth()
             // 1.197：裁剪边界退到 8dp，给首个/末个 chip 的浮起阴影留空间（内容仍从 16dp 起）
             .chipBarClip()
-            .padding(vertical = 8.dp)
+            // 1.415：总留白仍为 16dp，其中 10dp 分给每个玻璃 Tab 自身（上下各 5dp）
+            .padding(vertical = 3.dp)
             .pointerInput(Unit) {
                 detectDragGesturesAfterLongPress(
                     onDragStart = { off ->
@@ -382,40 +386,47 @@ private fun ScoreSelectedBar(
     ) {
         itemsIndexed(selected, key = { _, id -> id }) { index, id ->
             val dragging = index == draggingIndex
-            Row(
+            val shape = RoundedCornerShape(999.dp)
+            // 1.415：玻璃 Tab 材质（与首页 / 评分频道条同源）
+            Box(
                 Modifier
                     .zIndex(if (dragging) 1f else 0f)
                     .graphicsLayer { translationX = if (dragging) dragOffset else 0f }
                     .animateItem()
-                    .clip(RoundedCornerShape(999.dp))
-                    // 1.192c: 与顶部玻璃胶囊同源材质（拖动中仍保持 primaryContainer 反馈）
-                    .background(
-                        if (dragging) MaterialTheme.colorScheme.primaryContainer
-                        else if (dark) Color.White.copy(0.075f) else Color.Black.copy(0.045f)
-                    )
-                    .border(
-                        0.6.dp,
-                        if (dark) Color.White.copy(0.06f) else Color.Black.copy(0.03f),
-                        RoundedCornerShape(999.dp),
-                    )
-                    .clickable(enabled = removable) { onRemove(id) }
-                    .padding(start = 10.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .padding(vertical = 5.dp),
             ) {
-                Text(
-                    names[id] ?: id,
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                )
-                Spacer(Modifier.width(2.dp))
-                Icon(
-                    Icons.Rounded.Close,
-                    contentDescription = "移除",
-                    modifier = Modifier.size(16.dp),
-                    tint = if (removable) MaterialTheme.colorScheme.onSurfaceVariant
-                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
-                )
+                Row(
+                    Modifier
+                        .liquidElevation(shape, dark, elevation = if (dragging) 10.dp else 5.dp)
+                        .topBarGlassSurface(
+                            dark = dark,
+                            shape = shape,
+                            tint = Color.White.copy(alpha = if (dark) 0.20f else 0.96f),
+                            blurDp = 10f,
+                            lensDp = 12f,
+                        )
+                        .clip(shape)
+                        .border(0.75.dp, topBarGlassBorder(dark), shape)
+                        .clickable(enabled = removable) { onRemove(id) }
+                        .padding(start = 10.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        names[id] ?: id,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                    )
+                    Spacer(Modifier.width(2.dp))
+                    Icon(
+                        Icons.Rounded.Close,
+                        contentDescription = "移除",
+                        modifier = Modifier.size(16.dp),
+                        tint = if (removable) MaterialTheme.colorScheme.onSurfaceVariant
+                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
+                    )
+                }
             }
         }
     }

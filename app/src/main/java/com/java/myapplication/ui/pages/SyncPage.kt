@@ -2,9 +2,11 @@ package com.java.myapplication.ui.pages
 
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,16 +22,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material3.Checkbox
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TriStateCheckbox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -44,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -69,6 +72,9 @@ import com.java.myapplication.data.encodeSyncBundle
 import com.java.myapplication.data.exportSyncItem
 import com.java.myapplication.data.syncItemCount
 import com.java.myapplication.ui.components.CenteredTopBar
+import com.java.myapplication.ui.components.HelpDialog
+import com.java.myapplication.ui.components.HelpIconButton
+import com.java.myapplication.ui.components.HelpSection
 import com.java.myapplication.ui.glass.FrostedHeaderLayout
 import com.java.myapplication.ui.components.HuzaiToast
 import com.java.myapplication.ui.components.SecondaryPage
@@ -111,6 +117,7 @@ internal fun SyncPage(onClose: () -> Unit) {
         onDispose { if (pageEntered) { pageEntered = false; SecondaryPage.exit() } }
     }
     var closing by remember { mutableStateOf(false) }
+    var helpOpen by remember { mutableStateOf(false) }
     LaunchedEffect(closing) {
         if (closing) {
             if (pageEntered) { pageEntered = false; SecondaryPage.exit() }
@@ -119,6 +126,11 @@ internal fun SyncPage(onClose: () -> Unit) {
         }
     }
     PredictiveBackHandler { events ->
+        if (helpOpen && !closing) {
+            events.collect { }
+            helpOpen = false
+            return@PredictiveBackHandler
+        }
         if (closing) {
             events.collect { }
             return@PredictiveBackHandler
@@ -248,7 +260,13 @@ internal fun SyncPage(onClose: () -> Unit) {
             // 1.198：顶栏浮空（可选效果，默认关；关闭时退回原有观感）
             FrostedHeaderLayout(
                 modifier = Modifier.fillMaxSize(),
-                header = { CenteredTopBar(title = "数据同步", onBack = { closing = true }) },
+                header = {
+                    CenteredTopBar(
+                        title = "数据同步",
+                        onBack = { closing = true },
+                        actions = { HelpIconButton { helpOpen = true } },
+                    )
+                },
             ) { topInset ->
             Column(
                 Modifier
@@ -257,15 +275,6 @@ internal fun SyncPage(onClose: () -> Unit) {
                     .padding(horizontal = 16.dp)
                     .padding(top = 4.dp + topInset, bottom = 120.dp),
             ) {
-                Text(
-                    "两台设备需连接同一 WiFi。「合并」把对方内容并入本机（去重、超上限自动截断）；" +
-                        "「覆盖」用对方内容替换本机原有设置。登录状态、浏览记录等隐私数据不在同步范围内。",
-                    fontSize = 12.sp,
-                    lineHeight = 18.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(14.dp))
-
                 // ---------- ① 接收 ----------
                 SyncSection("接收数据") {
                     if (listening) {
@@ -283,7 +292,7 @@ internal fun SyncPage(onClose: () -> Unit) {
                         )
                     } else {
                         Text(
-                            "点「开始等待」后本机进入监听。对方连接并发送数据时，本机将弹出确认框，同意后才写入。",
+                            "点「开始等待」后监听，收到数据需确认后写入",
                             fontSize = 12.sp,
                             lineHeight = 18.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -444,17 +453,38 @@ internal fun SyncPage(onClose: () -> Unit) {
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                     }
-                    if (SyncItem.START_TAB in selected) {
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            "提示：默认启动页在对方设备下次冷启动后生效。",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
                 }
             }
         }
+        }
+        if (helpOpen) {
+            HelpDialog(
+                backdrop = backdrop,
+                title = "说明",
+                sections = listOf(
+                    HelpSection(
+                        heading = "连接与同步",
+                        body = "两台设备需连接同一 WiFi。登录状态、浏览记录等隐私数据不在同步范围内。",
+                    ),
+                    HelpSection(
+                        heading = "合并与覆盖",
+                        body = "「合并」把对方内容并入本机（去重、超上限自动截断）；「覆盖」用对方内容替换本机原有设置。",
+                    ),
+                    HelpSection(
+                        heading = "接收数据",
+                        body = "点「开始等待」后本机进入监听。对方连接并发送数据时，本机将弹出确认框，同意后才写入。",
+                    ),
+                    HelpSection(
+                        heading = "发送数据",
+                        body = "对方的接收页需保持打开，可手动填写地址或扫描局域网发现设备。",
+                    ),
+                    HelpSection(
+                        heading = "默认启动页",
+                        body = "默认启动页在对方设备下次冷启动后生效。",
+                    ),
+                ),
+                onDismiss = { helpOpen = false },
+            )
         }
 
         // ---------- 接收确认弹窗 ----------
@@ -633,7 +663,7 @@ private fun SyncGroupRow(
             .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        TriStateCheckbox(
+        SoftTriStateCheckbox(
             state = checkedState,
             onClick = { onToggleAll(checkedState != ToggleableState.On) },
         )
@@ -680,18 +710,145 @@ private fun SyncItemRow(
             .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Checkbox(checked = checked, onCheckedChange = onToggle)
+        SoftCheckbox(checked = checked, onCheckedChange = onToggle)
         Column(Modifier.weight(1f)) {
             Text(item.label, fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurface)
-            Text(
-                (if (item.overwrite) "覆盖" else "合并") + " · 本机 $count 项",
-                fontSize = 11.sp,
-                color = if (item.overwrite) {
-                    MaterialTheme.colorScheme.error.copy(alpha = 0.85f)
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-            )
+            // 1.392：只把「覆盖」二字标红；「· 本机 n 项」保持普通次要文字色
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (item.overwrite) "覆盖" else "合并",
+                    fontSize = 11.sp,
+                    color = if (item.overwrite) MaterialTheme.colorScheme.error
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    " · 本机 $count 项",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+/** 1.392：圆角柔和复选框（22dp 圆角 7dp + 主题色填充 + 选中缩放动画） */
+@Composable
+private fun SoftCheckbox(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val shape = RoundedCornerShape(7.dp)
+    val fill by animateColorAsState(
+        targetValue = if (checked) MaterialTheme.colorScheme.primary else Color.Transparent,
+        animationSpec = tween(160),
+        label = "softCheckFill",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (checked) MaterialTheme.colorScheme.primary
+        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f),
+        animationSpec = tween(160),
+        label = "softCheckBorder",
+    )
+    val markScale by animateFloatAsState(
+        targetValue = if (checked) 1f else 0.6f,
+        animationSpec = tween(160),
+        label = "softCheckMark",
+    )
+    Box(
+        Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .clickable(role = Role.Checkbox) { onCheckedChange(!checked) },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .size(22.dp)
+                .clip(shape)
+                .background(fill)
+                .border(if (checked) 1.4.dp else 1.6.dp, borderColor, shape),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (checked) {
+                Icon(
+                    Icons.Rounded.Check,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier
+                        .size(16.dp)
+                        .graphicsLayer {
+                            scaleX = markScale
+                            scaleY = markScale
+                        },
+                )
+            }
+        }
+    }
+}
+
+/** 1.392：圆角柔和三态复选框（「默认事项」父项：全选 / 半选 / 未选） */
+@Composable
+private fun SoftTriStateCheckbox(
+    state: ToggleableState,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(7.dp)
+    val active = state != ToggleableState.Off
+    val fill by animateColorAsState(
+        targetValue = if (active) MaterialTheme.colorScheme.primary else Color.Transparent,
+        animationSpec = tween(160),
+        label = "softTriFill",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (active) MaterialTheme.colorScheme.primary
+        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.42f),
+        animationSpec = tween(160),
+        label = "softTriBorder",
+    )
+    val markScale by animateFloatAsState(
+        targetValue = if (active) 1f else 0.6f,
+        animationSpec = tween(160),
+        label = "softTriMark",
+    )
+    Box(
+        Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .clickable(role = Role.Checkbox, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            Modifier
+                .size(22.dp)
+                .clip(shape)
+                .background(fill)
+                .border(if (active) 1.4.dp else 1.6.dp, borderColor, shape),
+            contentAlignment = Alignment.Center,
+        ) {
+            when (state) {
+                ToggleableState.On -> Icon(
+                    Icons.Rounded.Check,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier
+                        .size(16.dp)
+                        .graphicsLayer {
+                            scaleX = markScale
+                            scaleY = markScale
+                        },
+                )
+                ToggleableState.Indeterminate -> Box(
+                    Modifier
+                        .size(width = 10.dp, height = 2.4.dp)
+                        .graphicsLayer {
+                            scaleX = markScale
+                            scaleY = markScale
+                        }
+                        .clip(RoundedCornerShape(50))
+                        .background(MaterialTheme.colorScheme.onPrimary),
+                )
+                ToggleableState.Off -> Unit
+            }
         }
     }
 }

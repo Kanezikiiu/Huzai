@@ -53,6 +53,8 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.OutlinedTextField
 import com.java.myapplication.ui.components.huzaiFieldColors
+import com.java.myapplication.ui.components.LiquidTextAreaContainer
+import com.java.myapplication.ui.components.LiquidTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -107,6 +109,8 @@ import com.java.myapplication.ui.components.HuzaiToast
 import com.java.myapplication.ui.glass.GlassSwitch
 import com.java.myapplication.ui.glass.LiquidGlassButton
 import com.java.myapplication.ui.glass.liquidElevation
+import com.java.myapplication.ui.glass.topBarGlassBorder
+import com.java.myapplication.ui.glass.topBarGlassSurface
 import androidx.compose.foundation.border
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -667,13 +671,24 @@ fun NewPostPage(
                                 modifier = Modifier.weight(1f),
                             )
                         } else {
+                            val tagDark = isAppDarkTheme()
+                            val tagShape = RoundedCornerShape(999.dp)
+                            // 1.415：已选话题条目改为 liquid glass 胶囊（白提亮玻璃面 + 统一描边 + 轻落影）
                             Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                                 tags.forEach { tg ->
                                     Row(
                                         Modifier
                                             .padding(end = 6.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f))
+                                            .liquidElevation(tagShape, tagDark, elevation = 4.dp)
+                                            .topBarGlassSurface(
+                                                dark = tagDark,
+                                                shape = tagShape,
+                                                tint = Color.White.copy(alpha = if (tagDark) 0.20f else 0.96f),
+                                                blurDp = 10f,
+                                                lensDp = 12f,
+                                            )
+                                            .clip(tagShape)
+                                            .border(0.75.dp, topBarGlassBorder(tagDark), tagShape)
                                             .clickable { tags.remove(tg) }
                                             .padding(start = 10.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
                                         verticalAlignment = Alignment.CenterVertically,
@@ -792,16 +807,17 @@ fun NewPostPage(
 
                 Spacer(Modifier.height(14.dp))
 
-                // 标题
-                OutlinedTextField(
-                    colors = huzaiFieldColors(),
+                // 标题（1.415：液态玻璃输入框）
+                LiquidTextField(
                     value = title,
                     onValueChange = { if (it.length <= 60) title = it },
+                    placeholder = "标题（不少于 4 个字）",
                     modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("标题（不少于 4 个字）", fontSize = 15.sp) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    textStyle = LocalTextStyle.current.copy(fontSize = 16.sp, fontWeight = FontWeight.Medium),
+                    height = 54.dp,
+                    shape = RoundedCornerShape(16.dp),
+                    fontSize = 16.sp,
+                    placeholderFontSize = 15.sp,
+                    textStyle = LocalTextStyle.current.copy(fontWeight = FontWeight.Medium),
                 )
 
                 Spacer(Modifier.height(10.dp))
@@ -913,18 +929,26 @@ fun NewPostPage(
                 Spacer(Modifier.height(10.dp))
 
                 // 1.117: 单文本框正文（图片/投票以占位符内嵌，样式由 OutputTransformation 渲染）
-                OutlinedTextField(
-                    colors = huzaiFieldColors(),
-                    state = bodyState,
+                // 1.415：外层包液态玻璃底板，内部 OutlinedTextField 容器/描边全透明（保留 TextFieldState 能力）
+                LiquidTextAreaContainer(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 160.dp),
-                    placeholder = { Text("说点什么…", fontSize = 15.sp) },
-                    shape = RoundedCornerShape(12.dp),
-                    textStyle = LocalTextStyle.current.copy(fontSize = 15.sp, lineHeight = 22.sp),
-                    lineLimits = TextFieldLineLimits.MultiLine(),
-                    outputTransformation = bodyOutputTransform,
-                )
+                    shape = RoundedCornerShape(18.dp),
+                ) {
+                    OutlinedTextField(
+                        colors = huzaiFieldColors(container = false),
+                        state = bodyState,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 160.dp),
+                        placeholder = { Text("说点什么…", fontSize = 15.sp) },
+                        shape = RoundedCornerShape(18.dp),
+                        textStyle = LocalTextStyle.current.copy(fontSize = 15.sp, lineHeight = 22.sp),
+                        lineLimits = TextFieldLineLimits.MultiLine(),
+                        outputTransformation = bodyOutputTransform,
+                    )
+                }
 
                 // 1.118: 附件区——缩略图形式（按占位符在正文中的顺序，序号与正文标签一致）
                 val attIndex = HupuDraft.indexMap(bodyText())
@@ -1326,39 +1350,20 @@ private fun LinkBlockCard(
     }
 }
 
-/** 1.226：与全站一致的玻璃输入框（链接面板用） */
+/** 1.226：链接面板输入框；1.415：改为全站统一的液态玻璃输入框 */
 @androidx.compose.runtime.Composable
 private fun GlassField(
     value: String,
     onValueChange: (String) -> Unit,
     placeholder: String,
 ) {
-    Box(
-        Modifier
-            .fillMaxWidth()
-            .height(46.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
-            .padding(horizontal = 14.dp),
-        contentAlignment = Alignment.CenterStart,
-    ) {
-        if (value.isEmpty()) {
-            Text(
-                placeholder,
-                fontSize = 14.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        androidx.compose.foundation.text.BasicTextField(
-            value = value,
-            onValueChange = onValueChange,
-            singleLine = true,
-            textStyle = androidx.compose.material3.LocalTextStyle.current.copy(
-                fontSize = 14.sp,
-                color = MaterialTheme.colorScheme.onSurface,
-            ),
-            cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
-            modifier = Modifier.fillMaxWidth(),
-        )
-    }
+    LiquidTextField(
+        value = value,
+        onValueChange = onValueChange,
+        placeholder = placeholder,
+        modifier = Modifier.fillMaxWidth(),
+        height = 46.dp,
+        shape = RoundedCornerShape(14.dp),
+        fontSize = 14.sp,
+    )
 }

@@ -58,6 +58,11 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import com.java.myapplication.ui.glass.GlassSwitch
 import com.java.myapplication.ui.glass.LiquidGlassButton
+import com.java.myapplication.ui.glass.liquidElevation
+import com.java.myapplication.ui.glass.liquidPressTransform
+import com.java.myapplication.ui.glass.rememberLiquidHighlight
+import com.java.myapplication.ui.glass.topBarGlassBorder
+import com.java.myapplication.ui.glass.topBarGlassSurface
 import com.java.myapplication.ui.theme.isAppDarkTheme
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -83,6 +88,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -553,6 +559,15 @@ internal fun SortBar(
     hPad: Dp = 16.dp,
     /** 1.224：整条底部呼吸。默认 6dp；嵌入列表项时传 0，由容器 spacing 负责间距。 */
     bottomPad: Dp = 6.dp,
+    /**
+     * 1.407：首页二级 Tab 玻璃材质 —— 与顶栏按钮同源：
+     * 外层容器走 drawBackdrop（vibrancy + blur + lens，回退为渐变玻璃底）
+     * + 统一 [topBarGlassBorder] 描边 + [liquidElevation] 落影；
+     * 1.409：滑动选中胶囊改为**扁平**白色提亮面（无落影 / 无描边 / 无渐变），
+     * 只靠与外层玻璃条的明暗对比标识选中，文字仍为主题色。
+     * 默认 false = 保持各内页原有的扁平胶囊外观。
+     */
+    glass: Boolean = false,
     onSelect: (String) -> Unit,
 ) {
     if (sorts.isEmpty()) return
@@ -593,7 +608,22 @@ internal fun SortBar(
         val insetPx = with(density) { inset.toPx() }
         // 1.197（真机反馈）：34 → 38dp，避免二级 tab 显得细长
         val barH = 40.dp
-        Box(
+        // 1.407：glass = 与顶栏按钮同源的液态玻璃（真 backdrop 模糊 / 折射 + 落影 + 统一描边）
+        // 1.410：浅色主题外层略压灰（黑 7%），让选中的白色扁胶囊有足够明暗对比
+        val barModifier = if (glass) {
+            Modifier
+                .then(barWidthMod)
+                .height(barH)
+                .liquidElevation(shape, dark)
+                .topBarGlassSurface(
+                    dark = dark,
+                    shape = shape,
+                    // 1.411：浅色外层压灰 5%；1.418：深色外层加 5% 白，避免整条与深色页底融在一起
+                    tint = if (dark) Color.White.copy(alpha = 0.05f) else Color.Black.copy(alpha = 0.05f),
+                )
+                .clip(shape)
+                .border(0.75.dp, topBarGlassBorder(dark), shape)
+        } else {
             Modifier
                 .then(barWidthMod)
                 .height(barH)
@@ -603,21 +633,34 @@ internal fun SortBar(
                     0.6.dp,
                     if (dark) Color.White.copy(0.08f) else Color.White.copy(0.55f),
                     shape,
-                ),
-        ) {
+                )
+        }
+        Box(barModifier) {
             // 滑动选中胶囊
+            val capsuleBase = Modifier
+                .offset {
+                    IntOffset(
+                        (slide.value * segWpx + insetPx).roundToInt(),
+                        insetPx.roundToInt(),
+                    )
+                }
+                .width(segW - inset * 2)
+                .height(barH - inset * 2)
             Box(
-                Modifier
-                    .offset {
-                        IntOffset(
-                            (slide.value * segWpx + insetPx).roundToInt(),
-                            insetPx.roundToInt(),
+                if (glass) {
+                    // 1.409/1.410：选中胶囊扁平白色提亮面；1.418：深色调到 20% 白，
+                    // 既有清晰层级又不会变成一块发灰的砖
+                    capsuleBase
+                        .clip(segShape)
+                        .background(
+                            Color.White.copy(alpha = if (dark) 0.20f else 0.96f),
+                            segShape,
                         )
-                    }
-                    .width(segW - inset * 2)
-                    .height(barH - inset * 2)
-                    .clip(segShape)
-                    .background(chipGlassFill(dark, true)),
+                } else {
+                    capsuleBase
+                        .clip(segShape)
+                        .background(chipGlassFill(dark, true))
+                },
             )
             Row(
                 Modifier
@@ -860,7 +903,15 @@ internal fun Chip(
     logoUrl: String? = null,
     /** 1.191: 可选矢量图标（如「收藏专区」的星标）；有 logoUrl 时以 logo 优先 */
     leadingIcon: ImageVector? = null,
+    /** 1.413: 可选尾随矢量图标（如搜索页「专区」筛选的下拉箭头） */
+    trailingIcon: ImageVector? = null,
     selected: Boolean,
+    /**
+     * 1.407：首页一级 Tab 用的玻璃材质 —— 与顶栏按钮同源（drawBackdrop 模糊 / 折射 + 落影 +
+     * 统一描边）；1.408：按压手感也改为顶栏按钮同款（液体高光 + 形变）。
+     * 1.409：选中态 = 按压后的「变白 / 变亮」玻璃面（不叠主题色底）+ 主题色文字。
+     */
+    glass: Boolean = false,
     onClick: () -> Unit,
 ) {
     val dark = isAppDarkTheme()
@@ -868,6 +919,8 @@ internal fun Chip(
     // 在 LazyRow 等可滚动容器里 clickable 的 press 会被滚动手势推迟，
     // 顶部横滑条曾表现为「按住一会儿才缩」。详见 rememberInstantPressScale。
     val (pressTrigger, scale) = rememberInstantPressScale()
+    // 1.408：玻璃 chip 的按压手感对齐顶栏按钮（LiquidIconButton 同源）
+    val glassHighlight = if (glass) rememberLiquidHighlight() else null
     val shape = RoundedCornerShape(50)
     // 1.192b（真机反馈）：去掉立体感——不再用投影/上下渐变/白色高光描边，
     // 改成「平铺半透明玻璃块 + 一层极淡描边」，接近 iOS 原生 chip 的扁平观感。
@@ -878,7 +931,46 @@ internal fun Chip(
     val contentColor =
         if (selected) MaterialTheme.colorScheme.primary
         else MaterialTheme.colorScheme.onSurfaceVariant
-    Row(
+    // 1.407/1.408：glass 分支 —— 与顶栏按钮同源材质与按压手感；
+    // 1.409：选中态沿用「按压后变白 / 变亮」的观感（在玻璃面上叠白色提亮，不用主题色填充），
+    // 文字用主题色标识；按下时走液体高光 + 长大 / 方向形变（宽胶囊略加大到 5dp 更明显）。
+    // 1.410：拉开选中 / 未选对比 —— 浅色主题未选略压灰、选中接近实白；深色主题选中白提亮加大；
+    // 选中去掉暗色描边并抬高一点落影，避免在浅灰页底上「都差不多」。
+    // 1.412：修复 topBarGlassSurface 丢弃前置 Modifier 的问题后，形变与落影才真正生效。
+    val containerModifier = if (glass && glassHighlight != null) {
+        Modifier
+            // ① 液体按压形变（长大 + 按点方向各向异性缩放 + 跟随位移）
+            .liquidPressTransform(glassHighlight, growDp = 5f)
+            // ② 落影：选中明显浮起、未选更轻
+            .liquidElevation(shape, dark, elevation = if (selected) 8.dp else 4.dp)
+            // ③ 与顶栏按钮同源的玻璃面；选中 = 白色提亮（按压后的变白/变亮观感）
+            .topBarGlassSurface(
+                dark = dark,
+                shape = shape,
+                tint = when {
+                    // 1.418：深色主题不再用 30% 白（会糊成一块发灰的浅块）——
+                    // 选中改为克制的 20% 白玻璃提亮；未选给 7% 白，保证在深色页底上仍能看出玻璃胶囊。
+                    selected -> Color.White.copy(alpha = if (dark) 0.20f else 0.96f)
+                    dark -> Color.White.copy(alpha = 0.07f)
+                    // 浅色未选压灰保持 5%
+                    else -> Color.Black.copy(alpha = 0.05f)
+                },
+                blurDp = 10f,
+                lensDp = 12f,
+            )
+            .clip(shape)
+            // 1.417：一级 Tab 去掉外描边（玻璃面 + 落影已足够定义轮廓，去掉后更通透）
+            .clickable(
+                interactionSource = null,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            // ④ 按下流体高光（会超出按钮 → 放在 clip 之后，再由 clip 裁回胶囊）
+            .then(glassHighlight.modifier)
+            .then(glassHighlight.gestureModifier)
+            .padding(horizontal = 12.dp, vertical = 7.dp)
+    } else {
         Modifier
             // 1.196：shadow 提到最外层 —— 它自身就是一层 graphicsLayer，之前被
             // graphicsLayer(scale) 包在内部，系统阴影可能根本不绘制（「怎么调都看不到」的最大嫌疑）。
@@ -896,7 +988,10 @@ internal fun Chip(
             .background(bg)
             .border(0.6.dp, edge, shape)
             .clickable(interactionSource = null, indication = null, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 7.dp),
+            .padding(horizontal = 12.dp, vertical = 7.dp)
+    }
+    Row(
+        containerModifier,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         logoUrl?.let {
@@ -925,6 +1020,15 @@ internal fun Chip(
             color = contentColor,
             maxLines = 1,
         )
+        if (trailingIcon != null) {
+            Spacer(Modifier.width(2.dp))
+            Icon(
+                trailingIcon,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(18.dp),
+            )
+        }
     }
 }
 

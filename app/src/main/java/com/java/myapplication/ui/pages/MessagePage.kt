@@ -223,16 +223,9 @@ fun MessageCenterPage(onClose: () -> Unit) {
     var chatProfileEpoch by remember { mutableIntStateOf(0) }
 
     // 1.102: 整页外层下拉刷新（刷新私信会话列表；外层包 Box 使手势不被 LazyColumn 吞掉）
+    // 1.415：改用 FrostedHeaderLayout —— 顶栏固定浮空（不再随 LazyColumn 滚走），
+    // 滚动内容从栏下穿过，指示器落在顶栏下方。
     val pmPullState = androidx.compose.material3.pulltorefresh.rememberPullToRefreshState()
-    androidx.compose.material3.pulltorefresh.PullToRefreshBox(
-        state = pmPullState,
-        isRefreshing = pmRefreshing,
-        onRefresh = {
-            if (pmRefreshing) return@PullToRefreshBox
-            pmRefreshing = true
-            pmRefreshTick++
-        },
-    ) {
     Box(
         Modifier
             .fillMaxSize()
@@ -241,57 +234,85 @@ fun MessageCenterPage(onClose: () -> Unit) {
             .background(MaterialTheme.colorScheme.background)
             .tapGuard(),
     ) {
-        // 1.101: 改 LazyColumn 使内容可滚动（原 Column 内容超高即被裁切）
-        LazyColumn(Modifier.fillMaxSize()) {
-            item {
+        FrostedHeaderLayout(
+            modifier = Modifier.fillMaxSize(),
+            header = {
                 CenteredTopBar(
                     title = "消息",
                     onBack = { closing = true },
                 )
-            }
-
-            // 三个圆形入口：提到我的 / 评论 / 亮了-推荐
-            // 1.99: 统一配色（浅灰半透明圆底 + 墨绿图标）+ weight 均分整行（手机端间距最大化）
-            item {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 20.dp),
-                ) {
-                    NoticeEntry(
-                        icon = HupuIcons.At, iconSize = 26.dp,
-                        label = "提到我的", modifier = Modifier.weight(1f),
-                        badge = HupuMsgBadge.mention,
-                    ) { openedKind = NOTICE_MENTION; listEpoch++ }
-                    NoticeEntry(
-                        icon = HupuIcons.MetaComment, iconSize = 24.dp,
-                        label = "评论", modifier = Modifier.weight(1f),
-                        badge = HupuMsgBadge.reply,
-                    ) { openedKind = NOTICE_REPLY; listEpoch++ }
-                    NoticeEntry(
-                        icon = HupuIcons.LightOutlined, iconSize = 24.dp,
-                        label = "亮了/推荐", modifier = Modifier.weight(1f),
-                        badge = HupuMsgBadge.light,
-                    ) { openedKind = NOTICE_LIGHT; listEpoch++ }
-                }
-            }
-
-            // 私信会话列表（1.99：三按钮下方区域）
-            item {
-                Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 32.dp)) {
-                    PmListSection(
-                        onOpen = { conv ->
-                            openedConv = conv
-                            chatEpoch++
-                        },
-                        refreshTick = pmRefreshTick,
-                        onRefreshed = { pmRefreshing = false },
+            },
+        ) { topInset ->
+            androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+                state = pmPullState,
+                isRefreshing = pmRefreshing,
+                onRefresh = {
+                    if (pmRefreshing) return@PullToRefreshBox
+                    pmRefreshing = true
+                    pmRefreshTick++
+                },
+                modifier = Modifier.fillMaxSize(),
+                indicator = {
+                    androidx.compose.material3.pulltorefresh.PullToRefreshDefaults.Indicator(
+                        state = pmPullState,
+                        isRefreshing = pmRefreshing,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = topInset),
                     )
+                },
+            ) {
+                // 1.101: 改 LazyColumn 使内容可滚动（原 Column 内容超高即被裁切）
+                LazyColumn(
+                    Modifier.fillMaxSize(),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                        top = topInset,
+                        bottom = 32.dp,
+                    ),
+                ) {
+                    // 三个圆形入口：提到我的 / 评论 / 亮了-推荐
+                    // 1.99: 统一配色（浅灰半透明圆底 + 墨绿图标）+ weight 均分整行（手机端间距最大化）
+                    item {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 20.dp),
+                        ) {
+                            NoticeEntry(
+                                icon = HupuIcons.At, iconSize = 26.dp,
+                                label = "提到我的", modifier = Modifier.weight(1f),
+                                badge = HupuMsgBadge.mention,
+                            ) { openedKind = NOTICE_MENTION; listEpoch++ }
+                            NoticeEntry(
+                                icon = HupuIcons.MetaComment, iconSize = 24.dp,
+                                label = "评论", modifier = Modifier.weight(1f),
+                                badge = HupuMsgBadge.reply,
+                            ) { openedKind = NOTICE_REPLY; listEpoch++ }
+                            NoticeEntry(
+                                icon = HupuIcons.LightOutlined, iconSize = 24.dp,
+                                label = "亮了/推荐", modifier = Modifier.weight(1f),
+                                badge = HupuMsgBadge.light,
+                            ) { openedKind = NOTICE_LIGHT; listEpoch++ }
+                        }
+                    }
+
+                    // 私信会话列表（1.99：三按钮下方区域）
+                    item {
+                        Column(Modifier.padding(horizontal = 16.dp)) {
+                            PmListSection(
+                                onOpen = { conv ->
+                                    openedConv = conv
+                                    chatEpoch++
+                                },
+                                refreshTick = pmRefreshTick,
+                                onRefreshed = { pmRefreshing = false },
+                            )
+                        }
+                    }
                 }
             }
         }
     }
-    } // PullToRefreshBox
 
     // 1.2xx：私信站内链接要打开的帖子 tid（在聊天页打开前先声明）
     var pmThreadTid by remember { mutableStateOf<String?>(null) }

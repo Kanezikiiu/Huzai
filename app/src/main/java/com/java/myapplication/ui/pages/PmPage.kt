@@ -69,6 +69,11 @@ import com.java.myapplication.data.HupuApi
 import com.java.myapplication.data.HupuImage
 import com.java.myapplication.ui.components.HupuIcons
 import com.java.myapplication.ui.glass.FrostedHeaderLayout
+import com.java.myapplication.ui.glass.LocalGlassBackdrop
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.rememberUpdatedState
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.java.myapplication.ui.components.SecondaryPage
 import com.java.myapplication.ui.components.skeletonBlock
 import com.java.myapplication.ui.components.tapGuard
@@ -82,6 +87,8 @@ import com.java.myapplication.ui.theme.isAppDarkTheme
 import com.java.myapplication.ui.glass.buttonBorder
 import com.java.myapplication.ui.glass.buttonFill
 import com.java.myapplication.ui.glass.liquidElevation
+import com.java.myapplication.ui.glass.topBarGlassBorder
+import com.java.myapplication.ui.glass.topBarGlassSurface
 import androidx.compose.foundation.border
 import com.java.myapplication.ui.components.HuzaiToast
 
@@ -785,11 +792,24 @@ fun PmChatPage(
                 // 消息滚到那里就被裁掉 —— 看着"像悬浮但不是"。现在列表在下面照常滚动，
                 // 只有胶囊本身遮住一小块内容，其余文字可从胶囊周围透出，才是真悬浮。
                 var barHeightPx by remember { mutableIntStateOf(0) }
+                // 1.416：给消息流单独挂记录层 —— 输入条作为它的兄弟节点采样这一层，
+                // 才能在消息气泡滚到输入条后面时出现真实的模糊 / 折射（而不是退回渐变玻璃底）。
+                // 输入条本身不在记录层内，不会自采样递归。
+                val chatBg = MaterialTheme.colorScheme.background
+                val chatBgNow = rememberUpdatedState(chatBg)
+                val chatGlassBackdrop = rememberLayerBackdrop {
+                    drawRect(chatBgNow.value)
+                    drawContent()
+                }
                 Box(Modifier.fillMaxSize()) {
 
 
             // 消息流
-            Box(Modifier.fillMaxSize()) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .layerBackdrop(chatGlassBackdrop),
+            ) {
                 // 1.170: 一次取出消息列表，避免多处 !!
                 val msgList = messages.value
                 when {
@@ -895,6 +915,8 @@ fun PmChatPage(
                 platformStyle = PlatformTextStyle(includeFontPadding = false),
                 color = MaterialTheme.colorScheme.onSurface,
             )
+            // 1.416：输入条通过 CompositionLocal 拿到消息流记录层，topBarGlassSurface 才会走真 drawBackdrop
+            CompositionLocalProvider(LocalGlassBackdrop provides chatGlassBackdrop) {
             Row(
                 Modifier
                     // 1.224n：贴底浮层（真悬浮）—— 消息流在它下面滚动
@@ -904,11 +926,11 @@ fun PmChatPage(
                     .onSizeChanged { barHeightPx = it.height }
                     .navigationBarsPadding()
                     .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 8.dp)
-                    // 悬浮感：与顶栏返回键 / Tab 栏同源（落影 → 裁形 → 玻璃底 → 极淡描边）
+                    // 悬浮感：与顶栏返回键 / Tab 栏同源；1.415：换成液态玻璃底板 + 统一描边
                     .liquidElevation(barShape, chatDark, elevation = 6.dp)
+                    .topBarGlassSurface(dark = chatDark, shape = barShape, blurDp = 14f, lensDp = 15f)
                     .clip(barShape)
-                    .background(buttonFill(chatDark))
-                    .border(0.6.dp, buttonBorder(chatDark), barShape)
+                    .border(0.75.dp, topBarGlassBorder(chatDark), barShape)
                     .padding(start = 6.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -983,6 +1005,7 @@ fun PmChatPage(
                     }
                 }
             }
+            } // CompositionLocalProvider(LocalGlassBackdrop)
         }
     }
 

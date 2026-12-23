@@ -16,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
@@ -47,6 +48,45 @@ internal fun buttonFill(dark: Boolean): Color =
  */
 internal fun buttonBorder(dark: Boolean): Color =
     if (dark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.08f)
+
+/**
+ * 1.395：顶栏圆钮 / 二合一胶囊的统一描边。
+ *
+ * 比通用 [buttonBorder] 略清晰一点：顶栏按钮去掉了自绘高光与 drawBackdrop 默认高光后，
+ * 需要一条四边亮度一致的细描边，在浅色 / 深色背景上都能均匀地定义轮廓。
+ */
+internal fun topBarGlassBorder(dark: Boolean): Color =
+    if (dark) Color.White.copy(alpha = 0.15f) else Color.Black.copy(alpha = 0.10f)
+
+/**
+ * 1.391：毛玻璃按钮 / 胶囊的底色（与底栏搜索圆钮 GlassSearchFab 同源）。
+ * 不再使用不透明的 [buttonFill]，让采样到的背景透出来。
+ */
+internal fun glassSurfaceColor(dark: Boolean): Color =
+    if (dark) Color(0xFF121212).copy(alpha = 0.40f) else Color(0xFFFAFAFA).copy(alpha = 0.40f)
+
+/**
+ * 1.391：没有可采样 backdrop 时的玻璃质感回退底（半透明竖向渐变 + 顶亮底暗）。
+ * 用于未挂内容记录层的少数页面，避免按钮退回完全不透明的平板底。
+ */
+internal fun glassFallbackFill(dark: Boolean): Brush =
+    if (dark) {
+        // 1.395：深色回退底收一点上下反差（原 #3A3A3C→#1C1C1E）——
+        // 浅色描边叠在上下两端时亮度差过大，会让顶边看起来比底边明显更白。
+        Brush.verticalGradient(
+            listOf(
+                Color(0xFF303034).copy(alpha = 0.82f),
+                Color(0xFF28282B).copy(alpha = 0.80f),
+            )
+        )
+    } else {
+        Brush.verticalGradient(
+            listOf(
+                Color.White.copy(alpha = 0.90f),
+                Color.White.copy(alpha = 0.74f),
+            )
+        )
+    }
 
 /**
  * 1.208：创建「液态按钮」的按下高光状态（内部自带 spring 动画 scope）。
@@ -98,16 +138,18 @@ internal fun Modifier.liquidElevation(
 internal fun Modifier.liquidPressTransform(
     highlight: InteractiveHighlight,
     enabled: Boolean = true,
+    /** 按下时「长大」的量（dp）；默认 4dp（顶栏按钮）。宽胶囊可略加大让形变更明显。 */
+    growDp: Float = 4f,
 ): Modifier = graphicsLayer {
     if (enabled && size.height > 0f && size.maxDimension > 0f) {
         val progress = highlight.pressProgress
-        val base = lerp(1f, 1f + 4f.dp.toPx() / size.height, progress)
+        val base = lerp(1f, 1f + growDp.dp.toPx() / size.height, progress)
         val maxOffset = size.minDimension
         val offset = highlight.offset
         val initialDerivative = 0.05f
         translationX = maxOffset * tanh(initialDerivative * offset.x / maxOffset)
         translationY = maxOffset * tanh(initialDerivative * offset.y / maxOffset)
-        val maxDragScale = 4f.dp.toPx() / size.height
+        val maxDragScale = growDp.dp.toPx() / size.height
         val offsetAngle = atan2(offset.y, offset.x)
         scaleX =
             base +

@@ -3,6 +3,7 @@ package com.java.myapplication.ui.components
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -81,6 +82,10 @@ import com.java.myapplication.data.HupuPrefs
 import com.java.myapplication.data.HupuSticker
 import com.java.myapplication.data.stickerReferer
 import com.java.myapplication.ui.glass.LiquidGlassDialog
+import com.java.myapplication.ui.glass.liquidElevation
+import com.java.myapplication.ui.glass.topBarGlassBorder
+import com.java.myapplication.ui.glass.topBarGlassSurface
+import com.java.myapplication.ui.theme.isAppDarkTheme
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import kotlinx.coroutines.CoroutineScope
@@ -398,6 +403,8 @@ private fun StickerSearchBody(
         // 大圆角机型上「搜索框 / 取消」按此深度加大左右留白——原先贴边太近（12dp / 6dp），
         // 曲线会压到它们，看着「格格不入」。
         val side = rememberSheetSideInset(depth = 18.dp)
+        val dark = isAppDarkTheme()
+        val fieldShape = RoundedCornerShape(17.dp)
         Row(
             Modifier
                 .fillMaxWidth()
@@ -409,17 +416,20 @@ private fun StickerSearchBody(
                 ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            // 1.414：液态玻璃搜索框（与全站搜索框同源：落影 + 玻璃面 + 统一描边；无 backdrop 自动走渐变玻璃底）
             Row(
                 Modifier
                     .weight(1f)
                     .height(34.dp)
-                    .clip(RoundedCornerShape(17.dp))
-                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f))
+                    .liquidElevation(fieldShape, dark, elevation = 6.dp)
+                    .topBarGlassSurface(dark = dark, shape = fieldShape, blurDp = 10f, lensDp = 12f)
+                    .clip(fieldShape)
+                    .border(0.75.dp, topBarGlassBorder(dark), fieldShape)
                     .padding(horizontal = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
-                    Icons.Rounded.Search,
+                    HupuIcons.SearchOutlined,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(16.dp),

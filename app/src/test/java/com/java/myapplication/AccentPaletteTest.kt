@@ -37,6 +37,7 @@ class AccentPaletteTest {
     @Test
     fun lookupByIdAndFallback() {
         assertEquals("teal", accentPaletteOf("teal").id)
+        assertEquals("gray", accentPaletteOf("gray").id)
         // 未知 / null / 动态伪 id 一律回落首套，保证永不崩
         assertEquals(AccentPalettes.first().id, accentPaletteOf(null).id)
         assertEquals(AccentPalettes.first().id, accentPaletteOf("no-such-id").id)

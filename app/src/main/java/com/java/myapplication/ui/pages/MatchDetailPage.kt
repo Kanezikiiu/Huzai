@@ -45,7 +45,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,12 +65,18 @@ import com.java.myapplication.ui.components.AutoFitScore
 import com.java.myapplication.ui.components.normalizeCover
 import kotlinx.coroutines.delay
 import com.java.myapplication.data.HupuScoreGroup
+import com.java.myapplication.data.HupuScoreRound
 import com.java.myapplication.data.HupuScoreItem
 import com.java.myapplication.data.HupuScoreTree
 import com.java.myapplication.ui.components.rememberChipAutoCenter
 import com.java.myapplication.ui.components.ChipAutoCenterRow
 import com.java.myapplication.ui.components.ChipSlot
 import com.java.myapplication.ui.components.Chip
+import com.java.myapplication.ui.components.TabSwipeHandoff
+import com.java.myapplication.ui.components.TabSwipeState
+import com.java.myapplication.ui.components.TabSlideContent
+import com.java.myapplication.ui.components.hierarchicalTabSwipeSwitch
+import com.java.myapplication.ui.components.rememberTabSwipeState
 import com.java.myapplication.ui.components.ErrorRetry
 import com.java.myapplication.ui.components.HeroBadgeAvatar
 import com.java.myapplication.ui.components.SkeletonHome
@@ -178,6 +186,16 @@ fun MatchDetailOverlay(
         }
     }
 
+    // 1.402：NBA 顶层分类条的左右滑动状态（评分 / 数据统计 / 文字实录）
+    val detailSwipeState = rememberTabSwipeState()
+    // 1.405：「先过场、后加载」—— 顶层 Tab 真正落定后才启动数据统计 / 文字实录的解析与请求
+    var settledDetailTab by remember(nbaKey) { mutableStateOf(nbaTab) }
+    // 1.404：内层对局 / 分组各自的滑动状态；统一由外层手势分派器按层级驱动
+    val roundSwipeState = rememberTabSwipeState()
+    val groupSwipeState = rememberTabSwipeState()
+    // 1.402：NBA 数据加载任务挂在页面级作用域，滑动预览页重建时不中断、不重复请求
+    val detailLoadScope = rememberCoroutineScope()
+
     // 1.198：实时记分板 —— **仅「进行中」才轮询**，30s 一次，页面离开即随 effect 取消；
     // 对局结束后（isLive 变 false）本 effect 重启后直接返回，自然停止。
     LaunchedEffect(live) {
@@ -223,45 +241,127 @@ fun MatchDetailOverlay(
                     selectedIndex = detailTabIdx,
                     modifier = Modifier
                         .chipBarClip()
-                        .padding(bottom = 10.dp),
+                        // 1.413：总留白 10dp 不变，其中 8dp 分给每个 chip 自身，玻璃按压形变不被裁
+                        .padding(bottom = 2.dp),
                 ) {
                     detailTabs.forEachIndexed { i, (key, label) ->
                         ChipSlot(detailTabCenter, i) {
-                            Chip(text = label, selected = detailTab == key) { nbaTab = key }
+                            Box(Modifier.padding(vertical = 4.dp)) {
+                                Chip(text = label, selected = detailTab == key, glass = true) { nbaTab = key }
+                            }
                         }
                     }
                 }
             }
 
             val q = nbaQuery
-            if (detailTab == null || q == null) {
-                // ---------- ① 评分（原样：加载中 / 失败重试 / 正常） ----------
-                val state = if (tree != null) "ok" else if (loading) "loading" else "error"
-                val pullState = rememberPullToRefreshState()
-                PullToRefreshBox(
-                    isRefreshing = loading && tree != null,
-                    onRefresh = onRefresh,
-                    state = pullState,
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    Crossfade(targetState = state, animationSpec = tween(180), label = "matchDetailSwitch") { s ->
-                        when (s) {
-                            "loading" -> SkeletonRosterRows()
-                            "error" -> ErrorRetry { onRefresh() }
-                            else -> {
-                                val t = tree
-                                if (t == null) {
-                                    ErrorRetry { onRefresh() }
-                                } else {
-                                    TreeContent(t, currentRound?.bizId, teams = teams, groups = groups, groupMembers = groupMembers, selectedGroup = selectedGroup, onGroupChange = { selectedGroup = it }, onSelectRound = { selectedRoundId = it }, onOpenPlayer = onOpenPlayer)
-                                }
+            // 1.404：层级手势路由 —— 分组（最细）→ 对局 → 顶层 Tab；当前层能走就归它，
+            // 到尽头则直接交给上一级，拖动过程中上一级页面与相邻页预览跟手显示，无阻尼感。
+            val resolveSwipe: (Int) -> TabSwipeHandoff? = { delta ->
+                var handoff: TabSwipeHandoff? = null
+                if (detailTab == null) {
+                    val activeRound = tree?.rounds?.let { rounds ->
+                        rounds.find { it.bizId == selectedRoundId } ?: rounds.firstOrNull()
+                    }
+                    if (tree != null && activeRound != null && activeRound.players.isNotEmpty()) {
+                        // ① 分组 / 队伍子 Tab
+                        val groupTabs = buildTreeGroupTabs(activeRound, teams, groups, groupMembers).tabs
+                        if (groupTabs.size > 1) {
+                            val normalized = if (groupTabs.any { it.first == selectedGroup }) selectedGroup else "all"
+                            val idx = groupTabs.indexOfFirst { it.first == normalized }.coerceAtLeast(0)
+                            val neighbor = groupTabs.getOrNull(idx + delta)
+                            if (neighbor != null) {
+                                handoff = TabSwipeHandoff(groupSwipeState) { selectedGroup = neighbor.first }
+                            }
+                        }
+                        // ② 对局层（分组到尽头或没有分组条时继续往上）
+                        if (handoff == null && !tree.flat && tree.rounds.size > 1) {
+                            val rounds = tree.rounds
+                            val ridx = rounds.indexOfFirst { it.bizId == activeRound.bizId }.coerceAtLeast(0)
+                            val neighbor = rounds.getOrNull(ridx + delta)
+                            if (neighbor != null) {
+                                handoff = TabSwipeHandoff(roundSwipeState) { selectedRoundId = neighbor.bizId }
                             }
                         }
                     }
                 }
-            } else {
-                // ---------- ② 数据统计 / 文字实录（与「评分」同级，直接嵌在本页 tab 下方） ----------
-                NbaStatsBody(state = nbaState, query = q, tab = detailTab)
+                // ③ 顶层 Tab（评分 / 数据统计 / 文字实录）
+                if (handoff == null && detailTabs.size > 1) {
+                    val idx = detailTabs.indexOfFirst { it.first == detailTab }.coerceAtLeast(0)
+                    val neighbor = detailTabs.getOrNull(idx + delta)
+                    if (neighbor != null) {
+                        handoff = TabSwipeHandoff(detailSwipeState) { nbaTab = neighbor.first }
+                    }
+                }
+                handoff
+            }
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .hierarchicalTabSwipeSwitch(resolveSwipe),
+            ) {
+                if (detailTabs.size > 1) {
+                    // NBA 顶层「评分 / 数据统计 / 文字实录」——顶部分类条与记分板固定，
+                    // 只让下方正文参与过场动画；手势由上面的统一分派器驱动。
+                    TabSlideContent(
+                        targetState = detailTab,
+                        tabIndex = { t -> detailTabs.indexOfFirst { it.first == t }.coerceAtLeast(0) },
+                        modifier = Modifier.fillMaxSize(),
+                        swipeState = detailSwipeState,
+                        pageStates = detailTabs.map { it.first },
+                        onSettled = { tab -> settledDetailTab = tab },
+                        // 1.406：对齐首页 / 专区 / 评分频道 —— 当前 Tab 落定 320ms 后后台预取相邻的
+                        // 数据统计 / 文字实录，真正切过去时直接命中缓存（不再边过场边等加载）
+                        onNeighborVisible = { neighbor ->
+                            if (neighbor != null && q != null) {
+                                preloadNbaStatsTab(nbaState, q, neighbor, detailLoadScope)
+                            }
+                        },
+                    ) { tab ->
+                        MatchDetailTabContent(
+                            tab = tab,
+                            tree = tree,
+                            loading = loading,
+                            onRefresh = onRefresh,
+                            selectedRoundId = selectedRoundId,
+                            teams = teams,
+                            groups = groups,
+                            groupMembers = groupMembers,
+                            selectedGroup = selectedGroup,
+                            onGroupChange = { selectedGroup = it },
+                            onSelectRound = { selectedRoundId = it },
+                            onOpenPlayer = onOpenPlayer,
+                            nbaState = nbaState,
+                            nbaQuery = q,
+                            loadScope = detailLoadScope,
+                            groupSwipeState = groupSwipeState,
+                            roundSwipeState = roundSwipeState,
+                            settledDetailTab = settledDetailTab,
+                        )
+                    }
+                } else {
+                    // 非 NBA 只有「评分」一页：不包顶层过场，内部对局 / 分组层由统一分派器驱动
+                    MatchDetailTabContent(
+                        tab = null,
+                        tree = tree,
+                        loading = loading,
+                        onRefresh = onRefresh,
+                        selectedRoundId = selectedRoundId,
+                        teams = teams,
+                        groups = groups,
+                        groupMembers = groupMembers,
+                        selectedGroup = selectedGroup,
+                        onGroupChange = { selectedGroup = it },
+                        onSelectRound = { selectedRoundId = it },
+                        onOpenPlayer = onOpenPlayer,
+                        nbaState = nbaState,
+                        nbaQuery = q,
+                        loadScope = detailLoadScope,
+                        groupSwipeState = groupSwipeState,
+                        roundSwipeState = roundSwipeState,
+                        settledDetailTab = settledDetailTab,
+                    )
+                }
             }
         }
 
@@ -271,136 +371,307 @@ fun MatchDetailOverlay(
     }
 }
 
-/** 树内容：对局横滑条（MOBA 三层结构）+ 队伍分类子 Tab + 选手评分列表；flat 结构直接列选手 */
+/** 1.402：比赛详情页单个顶层 Tab 的正文（评分 / NBA 数据统计 / 文字实录） */
 @Composable
-private fun TreeContent(
-    tree: HupuScoreTree,
+private fun MatchDetailTabContent(
+    tab: NbaStatsTab?,
+    tree: HupuScoreTree?,
+    loading: Boolean,
+    onRefresh: () -> Unit,
     selectedRoundId: String?,
     teams: List<Pair<String, String>>,
-    /** 服务端分组定义（getSubGroups）：非空时走服务端分组方案（flat 结构） */
     groups: List<HupuScoreGroup>,
-    /** groupId → 该组成员（groupAndSubNodes 解析结果，bizId 与树 players 同命名空间） */
     groupMembers: Map<Long, List<HupuScoreItem>>,
     selectedGroup: String,
     onGroupChange: (String) -> Unit,
     onSelectRound: (String) -> Unit,
     onOpenPlayer: (HupuScoreItem) -> Unit,
+    nbaState: NbaStatsState,
+    nbaQuery: NbaStatsQuery?,
+    loadScope: CoroutineScope,
+    groupSwipeState: TabSwipeState,
+    roundSwipeState: TabSwipeState,
+    settledDetailTab: NbaStatsTab?,
 ) {
-    Column(Modifier.fillMaxSize()) {
-        // 1.198：记分板与 1.201 的顶层分类条都已上提到本组件之外（页面级固定头部）
-        // 对局横滑条（第1局…第N局，正序）——仅 MOBA 三层结构显示；
-        // 传统体育（NBA 等）children 直接是选手（flat），没有对局层
-        if (!tree.flat) {
-            // 1.267：选中项自动居中
-            val roundCenter = rememberChipAutoCenter()
-            val roundIdx = tree.rounds.indexOfFirst { it.bizId == selectedRoundId }
-            ChipAutoCenterRow(
-                center = roundCenter,
-                selectedIndex = roundIdx,
-                modifier = Modifier
-                    .chipBarClip()
-                    .padding(bottom = 10.dp),
-            ) {
-                tree.rounds.forEachIndexed { i, round ->
-                    ChipSlot(roundCenter, i) {
-                        Chip(
-                            text = round.name,
-                            selected = round.bizId == selectedRoundId,
-                        ) { onSelectRound(round.bizId) }
+    if (tab == null || nbaQuery == null) {
+        // ---------- ① 评分（加载中 / 失败重试 / 正常） ----------
+        val state = if (tree != null) "ok" else if (loading) "loading" else "error"
+        val pullState = rememberPullToRefreshState()
+        PullToRefreshBox(
+            isRefreshing = loading && tree != null,
+            onRefresh = onRefresh,
+            state = pullState,
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Crossfade(targetState = state, animationSpec = tween(180), label = "matchDetailSwitch") { s ->
+                when (s) {
+                    "loading" -> SkeletonRosterRows()
+                    "error" -> ErrorRetry { onRefresh() }
+                    else -> {
+                        val t = tree
+                        if (t == null) {
+                            ErrorRetry { onRefresh() }
+                        } else {
+                            TreeContent(
+                                t,
+                                selectedRoundId,
+                                teams = teams,
+                                groups = groups,
+                                groupMembers = groupMembers,
+                                selectedGroup = selectedGroup,
+                                onGroupChange = onGroupChange,
+                                onSelectRound = onSelectRound,
+                                onOpenPlayer = onOpenPlayer,
+                                groupSwipeState = groupSwipeState,
+                                roundSwipeState = roundSwipeState,
+                            )
+                        }
                     }
                 }
             }
         }
-        // 选手评分列表（flat 结构直接用唯一虚拟轮；MOBA 用选中的对局）
-        val round = tree.rounds.find { it.bizId == selectedRoundId } ?: tree.rounds.firstOrNull()
-        if (round == null || round.players.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    "该对局暂无评分",
-                    fontSize = 14.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+    } else {
+        // ---------- ② 数据统计 / 文字实录（与「评分」同级，直接嵌在本页 tab 下方） ----------
+        // 1.405：只有当前目标 Tab 已经落定（过场结束）才允许加载；滑动预览页只显示骨架 / 缓存
+        NbaStatsBody(
+            state = nbaState,
+            query = nbaQuery,
+            tab = tab,
+            scope = loadScope,
+            loadReady = tab == settledDetailTab,
+        )
+    }
+}
+
+/** 1.402：某一对局下的分组 / 队伍子 Tab 数据（供树内容与顶层滑动判定共用） */
+private data class TreeGroupTabs(
+    val tabs: List<Pair<String, String>>,
+    val serverGroups: List<HupuScoreGroup>,
+)
+
+private fun buildTreeGroupTabs(
+    round: HupuScoreRound,
+    teams: List<Pair<String, String>>,
+    groups: List<HupuScoreGroup>,
+    groupMembers: Map<Long, List<HupuScoreItem>>,
+): TreeGroupTabs {
+    val roundPlayerIds = round.players.map { it.bizId }.toSet()
+    val serverGroups = groups
+        .filter { g ->
+            val mem = groupMembers[g.groupId]
+            !mem.isNullOrEmpty() && mem.any { it.bizId in roundPlayerIds }
+        }
+        .distinctBy { it.name }
+    val teamTabs = if (serverGroups.isEmpty()) {
+        teams.filter { (id, _) -> round.players.any { it.teamId == id } }
+    } else {
+        emptyList()
+    }
+    val hasNeutral = serverGroups.isEmpty() && round.players.any { it.teamId == null }
+    val showGroupBar = serverGroups.isNotEmpty() || teamTabs.isNotEmpty() && (teamTabs.size >= 2 || hasNeutral)
+    val tabs = if (!showGroupBar) emptyList() else buildList {
+        add("all" to "全部")
+        if (serverGroups.isNotEmpty()) {
+            serverGroups.forEach { g -> add("g-${g.groupId}" to g.name) }
         } else {
-            // 分类子 Tab，两种方案：
-            // ① 服务端分组（getSubGroups，官方对所有赛事通用）：flat 结构（WNBA/CUBA/VAL/CBA/女篮等），
-            //    Tab = 全部 + 各分组名（如「全部/美国女篮/中国女篮」，含教练/裁判等中立角色按官方归属入组）
-            // ② teamId 本地过滤：三层结构（LOL）——赛程卡两队 + 趣评（无 teamId 中立角色）
-            // 无数据分组不显示：CS2 三层结构每张地图一套独立分组与选手节点（bizId 逐图不同），
-            // 其他地图的分组与当前对局选手无交集、点开必为空态——只保留有成员交集（有数据）的分组，
-            // 并按分组名去重（地图间同队分组重复时只留一个，与官方单地图分类条一致）
-            val roundPlayerIds = round.players.map { it.bizId }.toSet()
-            val serverGroups = groups
-                .filter { g ->
-                    val mem = groupMembers[g.groupId]
-                    !mem.isNullOrEmpty() && mem.any { it.bizId in roundPlayerIds }
-                }
-                .distinctBy { it.name }
-            // 切换对局（地图）后旧选中的分组可能已不在当前对局分组里 → 回退「全部」，避免命中空态
-            val selected = if (selectedGroup.startsWith("g-") && serverGroups.none { "g-${it.groupId}" == selectedGroup }) "all" else selectedGroup
-            val teamTabs = if (serverGroups.isEmpty()) teams.filter { (id, _) -> round.players.any { it.teamId == id } } else emptyList()
-            val hasNeutral = serverGroups.isEmpty() && round.players.any { it.teamId == null }
-            val showGroupBar = serverGroups.isNotEmpty() || teamTabs.isNotEmpty() && (teamTabs.size >= 2 || hasNeutral)
-            if (showGroupBar) {
-                val tabs = buildList {
-                    add("all" to "全部")
-                    if (serverGroups.isNotEmpty()) {
-                        serverGroups.forEach { g -> add("g-${g.groupId}" to g.name) }
-                    } else {
-                        teamTabs.forEach { add(it) }
-                        if (hasNeutral) add("fun" to "趣评")
-                    }
-                }
-                // 分类条可横向滚动（和平精英等战队多的赛事 Tab 超宽会挤爆固定 Row）
-                // 1.192: 由「文字 + 下划线」改为玻璃胶囊横滑条（与三大页顶部横滑条同款质感）
-                // 1.267：战队/分组很多时，选中项自动居中（和平精英这类赛事的关键）
-                val groupCenter = rememberChipAutoCenter()
-                val groupIdx = tabs.indexOfFirst { it.first == selected }
-                ChipAutoCenterRow(
-                    center = groupCenter,
-                    selectedIndex = groupIdx,
-                    modifier = Modifier.chipBarClip(),
-                ) {
-                    tabs.forEachIndexed { i, (key, title) ->
-                        ChipSlot(groupCenter, i) {
-                            Chip(text = title, selected = key == selected) { onGroupChange(key) }
+            teamTabs.forEach { add(it) }
+            if (hasNeutral) add("fun" to "趣评")
+        }
+    }
+    return TreeGroupTabs(tabs, serverGroups)
+}
+
+private fun filterGroupPlayers(
+    round: HupuScoreRound,
+    selected: String,
+    serverGroups: List<HupuScoreGroup>,
+    groupMembers: Map<Long, List<HupuScoreItem>>,
+): List<HupuScoreItem> {
+    if (selected == "all") return round.players
+    if (serverGroups.isNotEmpty() && selected.startsWith("g-")) {
+        val memberIds = selected.removePrefix("g-").toLongOrNull()
+            ?.let { gid -> groupMembers[gid]?.map { it.bizId }?.toSet() }
+        if (memberIds.isNullOrEmpty()) return round.players
+        return round.players.filter { it.bizId in memberIds }
+    }
+    if (selected == "fun") return round.players.filter { it.teamId == null }
+    return round.players.filter { it.teamId == selected }
+}
+
+/** 1.402：树内容（分层切换）
+ *  · 对局条（MOBA 等非 flat 赛事）固定；切对局时「分组条 + 选手列表」一起滑入滑出；
+ *    没有分组条时，在选手列表区域左右滑动可直接切对局。
+ *  · 分组 / 队伍条固定；切分组时只有选手列表滑入滑出，列表区域左右滑动切分组。
+ *  · 只有一层或没有 Tab 的赛事只做对应的局部切换。
+ */
+@Composable
+private fun TreeContent(
+    tree: HupuScoreTree,
+    selectedRoundId: String?,
+    teams: List<Pair<String, String>>,
+    groups: List<HupuScoreGroup>,
+    groupMembers: Map<Long, List<HupuScoreItem>>,
+    selectedGroup: String,
+    onGroupChange: (String) -> Unit,
+    onSelectRound: (String) -> Unit,
+    onOpenPlayer: (HupuScoreItem) -> Unit,
+    groupSwipeState: TabSwipeState,
+    roundSwipeState: TabSwipeState,
+) {
+    val rounds = tree.rounds
+    val activeRoundId = selectedRoundId?.takeIf { id -> rounds.any { it.bizId == id } }
+        ?: rounds.firstOrNull()?.bizId.orEmpty()
+    val activeRoundIdx = rounds.indexOfFirst { it.bizId == activeRoundId }.coerceAtLeast(0)
+
+    Column(Modifier.fillMaxSize()) {
+        // 对局横滑条：固定，不参与对局切换动画
+        if (!tree.flat) {
+            val roundCenter = rememberChipAutoCenter()
+            ChipAutoCenterRow(
+                center = roundCenter,
+                selectedIndex = activeRoundIdx,
+                modifier = Modifier
+                    .chipBarClip()
+                    // 1.413：总留白 10dp 不变，其中 8dp 分给每个 chip 自身，玻璃按压形变不被裁
+                    .padding(bottom = 2.dp),
+            ) {
+                rounds.forEachIndexed { i, round ->
+                    ChipSlot(roundCenter, i) {
+                        Box(Modifier.padding(vertical = 4.dp)) {
+                            Chip(
+                                text = round.name,
+                                selected = round.bizId == activeRoundId,
+                                glass = true,
+                            ) {
+                                if (round.bizId != activeRoundId) onSelectRound(round.bizId)
+                            }
                         }
                     }
                 }
-                Spacer(Modifier.height(6.dp))
             }
-            val players = when {
-                !showGroupBar -> round.players
-                selected == "all" -> round.players
-                serverGroups.isNotEmpty() && selected.startsWith("g-") -> {
-                    // 服务端分组过滤：按该组成员 bizId 集合反查（成员含教练/裁判等全部节点）
-                    val memberIds = selected.removePrefix("g-").toLongOrNull()
-                        ?.let { gid -> groupMembers[gid]?.map { it.bizId }?.toSet() }
-                    if (memberIds.isNullOrEmpty()) round.players
-                    else round.players.filter { it.bizId in memberIds }
-                }
-                selected == "fun" -> round.players.filter { it.teamId == null }
-                else -> round.players.filter { it.teamId == selected }
-            }
-            if (players.isEmpty()) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(
-                        "该分组暂无评分",
-                        fontSize = 14.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            } else {
-                LazyColumn(
-                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 140.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    items(players, key = { it.bizId }) { p ->
-                        PlayerScoreRow(p, onClick = { onOpenPlayer(p) })
+        }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .weight(1f),
+        ) {
+            TabSlideContent(
+                targetState = activeRoundId,
+                tabIndex = { id -> rounds.indexOfFirst { it.bizId == id }.coerceAtLeast(0) },
+                modifier = Modifier.fillMaxSize(),
+                swipeState = roundSwipeState,
+                pageStates = rounds.map { it.bizId },
+            ) { roundId ->
+                val round = rounds.find { it.bizId == roundId } ?: rounds.firstOrNull()
+                if (round == null || round.players.isEmpty()) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            "该对局暂无评分",
+                            fontSize = 14.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                } else {
+                    val treeTabs = buildTreeGroupTabs(round, teams, groups, groupMembers)
+                    // 1.403：切对局 / 切场后旧分组键若不属于当前对局，统一回退「全部」
+                    val selected = if (treeTabs.tabs.any { it.first == selectedGroup }) selectedGroup else "all"
+                    if (treeTabs.tabs.size > 1) {
+                        TreeRoundWithGroups(
+                            round = round,
+                            tabs = treeTabs.tabs,
+                            serverGroups = treeTabs.serverGroups,
+                            selectedGroup = selected,
+                            groupMembers = groupMembers,
+                            onGroupChange = onGroupChange,
+                            onOpenPlayer = onOpenPlayer,
+                            groupSwipeState = groupSwipeState,
+                        )
+                    } else {
+                        PlayerScoreList(round.players, onOpenPlayer)
                     }
                 }
             }
+        }
+    }
+}
+
+/** 1.402：有分组子 Tab 的对局页：分组条固定，只有下方选手列表参与过场与左右滑动 */
+@Composable
+private fun TreeRoundWithGroups(
+    round: HupuScoreRound,
+    tabs: List<Pair<String, String>>,
+    serverGroups: List<HupuScoreGroup>,
+    selectedGroup: String,
+    groupMembers: Map<Long, List<HupuScoreItem>>,
+    onGroupChange: (String) -> Unit,
+    onOpenPlayer: (HupuScoreItem) -> Unit,
+    groupSwipeState: TabSwipeState,
+) {
+    val groupCenter = rememberChipAutoCenter()
+    val groupIdx = tabs.indexOfFirst { it.first == selectedGroup }.let { if (it < 0) 0 else it }
+    Column(Modifier.fillMaxSize()) {
+        ChipAutoCenterRow(
+            center = groupCenter,
+            selectedIndex = groupIdx,
+            modifier = Modifier.chipBarClip(),
+        ) {
+            tabs.forEachIndexed { i, (key, title) ->
+                ChipSlot(groupCenter, i) {
+                    // 1.413：上下各 3dp 给玻璃 chip 的按压形变留余量（替代原来 6dp 的 Spacer，总高不变）
+                    Box(Modifier.padding(vertical = 3.dp)) {
+                        Chip(
+                            text = title,
+                            selected = key == selectedGroup,
+                            glass = true,
+                            onClick = { if (key != selectedGroup) onGroupChange(key) },
+                        )
+                    }
+                }
+            }
+        }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .weight(1f),
+        ) {
+            TabSlideContent(
+                targetState = selectedGroup,
+                tabIndex = { key -> tabs.indexOfFirst { it.first == key }.coerceAtLeast(0) },
+                modifier = Modifier.fillMaxSize(),
+                swipeState = groupSwipeState,
+                pageStates = tabs.map { it.first },
+            ) { groupKey ->
+                PlayerScoreList(
+                    players = filterGroupPlayers(round, groupKey, serverGroups, groupMembers),
+                    onOpenPlayer = onOpenPlayer,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerScoreList(
+    players: List<HupuScoreItem>,
+    onOpenPlayer: (HupuScoreItem) -> Unit,
+) {
+    if (players.isEmpty()) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(
+                "该分组暂无评分",
+                fontSize = 14.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        return
+    }
+    LazyColumn(
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 140.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        items(players, key = { it.bizId }) { p ->
+            PlayerScoreRow(p, onClick = { onOpenPlayer(p) })
         }
     }
 }

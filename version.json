@@ -1,8 +1,8 @@
 {
-  "versionCode": 218,
-  "versionName": "1.208",
-  "apkUrl": "https://github.com/Kanezikiiu/Huzai/releases/download/v1.208/huzai-1.208-release.apk",
-  "releaseUrl": "https://github.com/Kanezikiiu/Huzai/releases/tag/v1.208",
-  "changelog": "· 功能新增:帖子内视频支持画中画浮窗播放\n· 功能新增:首页、专区、评分页、搜索结果页及部分设置页新增页面切换过场动画，左右滑动切换页面时跟手\n· 功能新增:「我的 → 自定义事项」统一收拢自定义设置条目，新增「专区频道自定义」与「热帖来源版块」\n· 功能优化:私信聊天页图片支持点击全屏查看，多图可左右滑动切换",
+  "versionCode": 219,
+  "versionName": "1.209",
+  "apkUrl": "https://github.com/Kanezikiiu/Huzai/releases/download/v1.209/huzai-1.209-release.apk",
+  "releaseUrl": "https://github.com/Kanezikiiu/Huzai/releases/tag/v1.209",
+  "changelog": "· 功能优化:顶栏按钮、输入框、Tab栏美化，更好的点击效果，位于顶栏的控件在打开顶栏渐近模糊时可拥有更好的视觉效果;新增「灰」主题配色\n· 功能优化:更多的场景支持左右滑动切换\n· 功能优化:搜索结果页「选择专区」面板新增专区图标\n· 功能优化:NBA 数据统计与文字实录页面加载策略优化\n· 功能优化:优化了若干细节",
   "forceUpdate": false
 }

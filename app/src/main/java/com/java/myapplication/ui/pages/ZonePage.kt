@@ -719,7 +719,7 @@ private fun TopicFeedOverlay(
                     pickTopicSortKey(barTabs, HupuPrefs.loadDefaultTopicSortTitle())
                         ?: barTabs.firstOrNull()?.url.orEmpty()
                 }
-                SortBar(barTabs, barSel) { if (realTabs != null) onSelectSort(it) }
+                SortBar(barTabs, barSel, glass = true) { if (realTabs != null) onSelectSort(it) }
             } else {
                 // 无任何可借用的排序条 → 占位同高，避免整行消失导致列表上移再弹回
                 Spacer(Modifier.height(SORT_BAR_TOTAL_HEIGHT))
@@ -822,26 +822,34 @@ private fun CateBar(
             .fillMaxWidth()
             // 1.197：裁剪边界退到 8dp，给首个/末个 chip 的浮起阴影留空间（内容仍从 16dp 起）
             .chipBarClip()
-            .padding(bottom = 10.dp),
+            // 1.413：与首页一致 —— 上下总留白 10dp 不变，其中 8dp 分给每个 chip 自身，
+            // 玻璃按压形变（长大 / 位移）不会被滚动视口裁掉。
+            .padding(bottom = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         // 1.191: 「收藏专区」永远排在最前面（图标用与帖子「收藏」同源的星标）
         if (showFavorites) {
             item(key = FAV_CATE_ID) {
-                Chip(
-                    text = "收藏专区",
-                    leadingIcon = HupuIcons.StarRate,
-                    selected = selected == FAV_CATE_ID,
-                    onClick = onSelectFavorites,
-                )
+                Box(Modifier.padding(vertical = 4.dp)) {
+                    Chip(
+                        text = "收藏专区",
+                        leadingIcon = HupuIcons.StarRate,
+                        selected = selected == FAV_CATE_ID,
+                        glass = true,
+                        onClick = onSelectFavorites,
+                    )
+                }
             }
         }
         items(categories, key = { it.cateId }) { c ->
-            Chip(
-                text = c.name,
-                logoUrl = normalizeCover(c.logo),
-                selected = selected == c.cateId,
-            ) { onSelect(c.cateId) }
+            Box(Modifier.padding(vertical = 4.dp)) {
+                Chip(
+                    text = c.name,
+                    logoUrl = normalizeCover(c.logo),
+                    selected = selected == c.cateId,
+                    glass = true,
+                ) { onSelect(c.cateId) }
+            }
         }
     }
 }

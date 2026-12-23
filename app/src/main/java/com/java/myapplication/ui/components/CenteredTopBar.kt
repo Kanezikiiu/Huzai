@@ -10,8 +10,14 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -37,6 +43,10 @@ internal fun CenteredTopBar(
     leading: (@Composable () -> Unit)? = null,
     actions: (@Composable RowScope.() -> Unit)? = null,
 ) {
+    // 1.388：右侧动作宽度实时测量 —— 计数/重置/问号三个动作时避免压到居中长标题
+    var actionsWidthPx by remember { mutableIntStateOf(0) }
+    val actionsWidthDp = with(LocalDensity.current) { actionsWidthPx.toDp() }
+    val titleReserve = maxOf(56.dp, actionsWidthDp + 8.dp)
     Box(
         modifier
             .fillMaxWidth()
@@ -48,10 +58,10 @@ internal fun CenteredTopBar(
             modifier = Modifier.align(Alignment.CenterStart),
         )
         Row(
-            // 左右各留 56dp 给返回键/动作区，避免长标题与它们重叠
+            // 左右各留出返回键 / 动作区宽度，避免长标题与它们重叠
             Modifier
                 .align(Alignment.Center)
-                .padding(horizontal = 56.dp),
+                .padding(horizontal = titleReserve),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             leading?.invoke()
@@ -79,7 +89,9 @@ internal fun CenteredTopBar(
         }
         if (actions != null) {
             Row(
-                Modifier.align(Alignment.CenterEnd),
+                Modifier
+                    .align(Alignment.CenterEnd)
+                    .onSizeChanged { actionsWidthPx = it.width },
                 verticalAlignment = Alignment.CenterVertically,
                 content = actions,
             )

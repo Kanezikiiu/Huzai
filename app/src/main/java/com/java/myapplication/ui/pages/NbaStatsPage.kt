@@ -63,7 +63,13 @@ import com.java.myapplication.data.parseNbaPlayByPlay
 import com.java.myapplication.ui.components.ErrorRetry
 import com.java.myapplication.ui.components.SkeletonHome
 import com.java.myapplication.ui.components.SortBar
+import com.java.myapplication.ui.components.TabSlideSection
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 1.200/1.201：NBA「数据统计 / 文字实录」。
@@ -144,7 +150,10 @@ internal class NbaStatsState {
     /** 失败标记**按 tab 分开**：否则数据统计失败会把文字实录也画成错误态 */
     val boxFailed = mutableStateOf(false)
     val pbpFailed = mutableStateOf(false)
-    val loading = mutableStateOf(false)
+
+    /** 1.406：按 tab 分开的加载态 —— 预取邻页与当前页可能同时在跑，不能共用一个开关互相清掉 */
+    val boxLoading = mutableStateOf(false)
+    val pbpLoading = mutableStateOf(false)
     val refreshKey = mutableIntStateOf(0)
 
     /**
@@ -157,8 +166,17 @@ internal class NbaStatsState {
     var boxServed: Int = -1
     var pbpServed: Int = -1
 
+    /** 1.402：按 tab 复用进行中的加载任务（左右滑动预览页 → 提交重建页不重复请求） */
+    var boxJob: Job? = null
+    var pbpJob: Job? = null
+    var boxJobKey: Int = -1
+    var pbpJobKey: Int = -1
+
     /** 已解析过的**身份指纹**（换场才重置；纯内存比较，不触发重组） */
     var resolvedKey: String? = null
+
+    /** 1.406：gameId 定位完成前排队等待的预取目标（定位结束后统一触发） */
+    internal val pendingPreloads = mutableSetOf<NbaStatsTab>()
 
     /**
      * 1.201：文字实录的列表状态**提到页面级**持有。
@@ -194,6 +212,147 @@ internal class NbaStatsState {
 }
 
 /**
+ * 1.406：定位 gameId（幂等）。同一场比赛只请求一次日期页。
+ *
+ * 任务挂在页面级 [scope]（不随 Tab 切换 / 滑动预览重建取消），定位完成时顺带把排队等待的
+ * 邻页预取（[NbaStatsState.pendingPreloads]）跑起来。
+ */
+internal fun ensureNbaGameId(
+    state: NbaStatsState,
+    query: NbaStatsQuery,
+    scope: CoroutineScope,
+) {
+    val statsKey = nbaStatsKey(query) ?: return
+    if (state.resolvedKey == statsKey) return
+    state.resolvedKey = statsKey
+    state.resolving.value = true
+    state.gameId.value = null
+    state.box.value = null
+    state.pbp.value = null
+    state.boxFailed.value = false
+    state.pbpFailed.value = false
+    state.boxServed = -1
+    state.pbpServed = -1
+    // 1.224e：换场后必须重新定位 —— 否则新比赛会停在列表顶部（旧的 playPositioned 会拦住首次瞬移）
+    state.playPositioned = false
+    state.pendingPreloads.clear()
+    scope.launch {
+        try {
+            state.gameId.value = HupuNbaStatsApi.resolveGameId(
+                date = query.date,
+                home = query.home,
+                away = query.away,
+                homeScore = query.homeScore,
+                awayScore = query.awayScore,
+            )
+        } finally {
+            state.resolving.value = false
+            val pending = state.pendingPreloads.toList()
+            state.pendingPreloads.clear()
+            pending.forEach { ensureNbaStatsTabLoaded(state, query, it, scope) }
+        }
+    }
+}
+
+/**
+ * 1.406：**按 tab 加载（当前页与邻页预取共用）**。
+ *
+ * - 已服务过同一个 refreshKey → 直接命中，不发请求；
+ * - 该 tab 已有同 refreshKey 的任务在跑 → 复用，不重复请求（滑动预览 / 提交重建 / 预取共用）；
+ * - HTML 解析放在 [Dispatchers.Default]，不占主线程；
+ * - 加载态按 tab 分开维护（[NbaStatsState.boxLoading] / [NbaStatsState.pbpLoading]），
+ *   邻页预取收尾不会把当前页的下拉刷新指示器提前关掉。
+ */
+internal fun ensureNbaStatsTabLoaded(
+    state: NbaStatsState,
+    query: NbaStatsQuery,
+    tab: NbaStatsTab,
+    scope: CoroutineScope,
+) {
+    val id = state.gameId.value ?: return
+    val refreshKey = state.refreshKey.intValue
+    val force = query.live || refreshKey > 0
+    if (tab == NbaStatsTab.BOX) {
+        if (state.box.value != null && state.boxServed == refreshKey) return
+        // 1.402：滑动预览页与提交后重建的正式页复用同一个加载任务
+        if (state.boxJob?.isActive == true && state.boxJobKey == refreshKey) return
+        state.boxJob?.cancel()
+        state.boxJobKey = refreshKey
+        state.boxLoading.value = true
+        state.boxFailed.value = false
+        state.boxJob = scope.launch {
+            try {
+                val html = HupuNbaStatsApi.fetchBoxScore(id, forceNetwork = force)
+                // 1.405：HTML 解析放到后台线程，不占用过场结束后的首帧主线程
+                val parsed = html?.let { withContext(Dispatchers.Default) { parseNbaBoxScore(it) } }
+                if (parsed != null) {
+                    state.box.value = parsed
+                    state.boxServed = refreshKey
+                } else {
+                    state.boxFailed.value = state.box.value == null
+                }
+            } finally {
+                if (state.boxJobKey == refreshKey) {
+                    state.boxLoading.value = false
+                    if (state.refreshKey.intValue == refreshKey) state.userPull.value = false
+                }
+            }
+        }
+    } else {
+        if (state.pbp.value != null && state.pbpServed == refreshKey) return
+        if (state.pbpJob?.isActive == true && state.pbpJobKey == refreshKey) return
+        state.pbpJob?.cancel()
+        state.pbpJobKey = refreshKey
+        state.pbpLoading.value = true
+        state.pbpFailed.value = false
+        state.pbpJob = scope.launch {
+            try {
+                val html = HupuNbaStatsApi.fetchPlayByPlay(id, forceNetwork = force)
+                // 1.405：文字实录体积大、解析重 —— 放后台线程，避免在 Tab 过场后卡住主线程
+                val parsed = html?.let { withContext(Dispatchers.Default) { parseNbaPlayByPlay(it) } }
+                if (parsed != null) {
+                    state.pbp.value = parsed
+                    state.pbpServed = refreshKey
+                } else {
+                    state.pbpFailed.value = state.pbp.value == null
+                }
+            } finally {
+                if (state.pbpJobKey == refreshKey) {
+                    state.pbpLoading.value = false
+                    if (state.refreshKey.intValue == refreshKey) state.userPull.value = false
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 1.406：**邻页后台预取**——对齐首页 / 专区 / 评分频道的 `TabSlideContent.onNeighborVisible` 机制。
+ *
+ * 当前 Tab 落定 320ms 后触发：在后台定位 gameId 并拉取相邻的「数据统计 / 文字实录」，
+ * 结果直接落到页面级 [NbaStatsState]。之后真正切过去时：
+ *  · 已预取完成 → 直接显示真实内容（无骨架、无等待）；已结束的比赛不发二次请求；
+ *  · 预取还在跑 → 当前页加载 effect 复用同一个任务；
+ *  · 进行中的比赛 refreshKey 已前进 → 先显示预取内容，同时在后台静默刷新。
+ */
+internal fun preloadNbaStatsTab(
+    state: NbaStatsState,
+    query: NbaStatsQuery,
+    tab: NbaStatsTab,
+    scope: CoroutineScope,
+) {
+    val statsKey = nbaStatsKey(query) ?: return
+    if (state.resolvedKey != statsKey) {
+        ensureNbaGameId(state, query, scope)
+    }
+    if (state.resolvedKey != statsKey) return
+    when {
+        state.gameId.value != null -> ensureNbaStatsTabLoaded(state, query, tab, scope)
+        state.resolving.value -> state.pendingPreloads.add(tab)
+    }
+}
+
+/**
  * 1.201：数据统计 / 文字实录的**正文**（嵌入比赛详情页，与「评分」同级）。
  *
  * 本身不含顶栏、返回、转场与背景——这些由父级 [MatchDetailOverlay] 提供。
@@ -203,32 +362,18 @@ internal fun NbaStatsBody(
     state: NbaStatsState,
     query: NbaStatsQuery,
     tab: NbaStatsTab,
+    scope: CoroutineScope,
+    /** 1.405：顶层 Tab 过场是否已落定；未落定只画骨架 / 缓存数据，不发起解析与网络，避免与动画抢帧 */
+    loadReady: Boolean = true,
 ) {
     // ---------- ① 定位 gameId（评分侧 → 日期页 join）——同一场只解析一次 ----------
     // key 用**身份指纹**（日期 + 两队名），不含比分/live：直播轮询改的是比分，
     // 不该把「同一场比赛的数据更新」误判成「换了一场」而清空状态闪骨架。
+    // 1.406：定位逻辑抽到 ensureNbaGameId，当前页与后台预取共用（页面级作用域，切 tab 不中断）
     val statsKey = nbaStatsKey(query)
-    LaunchedEffect(statsKey) {
-        if (state.resolvedKey == statsKey) return@LaunchedEffect
-        state.resolvedKey = statsKey
-        state.resolving.value = true
-        state.gameId.value = null
-        state.box.value = null
-        state.pbp.value = null
-        state.boxFailed.value = false
-        state.pbpFailed.value = false
-        state.boxServed = -1
-        state.pbpServed = -1
-        // 1.224e：换场后必须重新定位 —— 否则新比赛会停在列表顶部（旧的 playPositioned 会拦住首次瞬移）
-        state.playPositioned = false
-        state.gameId.value = HupuNbaStatsApi.resolveGameId(
-            date = query.date,
-            home = query.home,
-            away = query.away,
-            homeScore = query.homeScore,
-            awayScore = query.awayScore,
-        )
-        state.resolving.value = false
+    LaunchedEffect(statsKey, loadReady) {
+        if (!loadReady) return@LaunchedEffect
+        ensureNbaGameId(state, query, scope)
     }
 
     // ---------- ② 进行中：静默重拉（本 tab 可见时才轮询） ----------
@@ -244,36 +389,9 @@ internal fun NbaStatsBody(
 
     // ---------- ③ 按 tab 懒加载（换场清空；已服务过同一个 refreshKey 则跳过） ----------
     val refreshKey = state.refreshKey.intValue
-    LaunchedEffect(state.gameId.value, tab, refreshKey) {
-        val id = state.gameId.value ?: return@LaunchedEffect
-        val force = query.live || refreshKey > 0
-        if (tab == NbaStatsTab.BOX) {
-            if (state.box.value != null && state.boxServed == refreshKey) return@LaunchedEffect
-            state.loading.value = true
-            state.boxFailed.value = false
-            val parsed = HupuNbaStatsApi.fetchBoxScore(id, forceNetwork = force)?.let { parseNbaBoxScore(it) }
-            if (parsed != null) {
-                state.box.value = parsed
-                state.boxServed = refreshKey
-            } else {
-                state.boxFailed.value = state.box.value == null
-            }
-            state.loading.value = false
-            state.userPull.value = false
-        } else {
-            if (state.pbp.value != null && state.pbpServed == refreshKey) return@LaunchedEffect
-            state.loading.value = true
-            state.pbpFailed.value = false
-            val parsed = HupuNbaStatsApi.fetchPlayByPlay(id, forceNetwork = force)?.let { parseNbaPlayByPlay(it) }
-            if (parsed != null) {
-                state.pbp.value = parsed
-                state.pbpServed = refreshKey
-            } else {
-                state.pbpFailed.value = state.pbp.value == null
-            }
-            state.loading.value = false
-            state.userPull.value = false
-        }
+    LaunchedEffect(state.gameId.value, tab, refreshKey, loadReady) {
+        if (!loadReady) return@LaunchedEffect
+        ensureNbaStatsTabLoaded(state, query, tab, scope)
     }
 
     // ---------- ④ 渲染 ----------
@@ -290,8 +408,10 @@ internal fun NbaStatsBody(
 
     val pullState = rememberPullToRefreshState()
     PullToRefreshBox(
-        // 只有「用户主动下拉」才显示刷新指示器；30s 轮询是静默刷新，不弹圈、不闪
-        isRefreshing = state.userPull.value && state.loading.value && hasData,
+        // 只有「用户主动下拉」才显示刷新指示器；15s 轮询是静默刷新，不弹圈、不闪。
+        // 1.406：只看当前 tab 自己的加载态（邻页预取可能同时在跑，不能把它算进来）
+        isRefreshing = state.userPull.value && hasData &&
+            (if (tab == NbaStatsTab.BOX) state.boxLoading.value else state.pbpLoading.value),
         onRefresh = {
             state.userPull.value = true
             state.refreshKey.intValue++
@@ -341,7 +461,6 @@ private fun NbaEmptyHint(tab: NbaStatsTab) {
 @Composable
 private fun NbaBoxScoreContent(box: NbaBoxScore, identity: String?, state: NbaStatsState) {
     var team by remember { mutableStateOf(0) }   // 0 = 客队, 1 = 主队
-    val selected: NbaTeamStats? = if (team == 0) box.away else box.home
 
     // 1.224d：球员 PK 的两名球员 —— 默认两队各自的得分王；用户换人后在同一场比赛内保持。
     // 1.224j：状态已上提到页面级 [NbaStatsState]（换人弹层挂载点随之提升到页面根）。
@@ -375,16 +494,32 @@ private fun NbaBoxScoreContent(box: NbaBoxScore, identity: String?, state: NbaSt
                     selected = team.toString(),
                     hPad = 0.dp,
                     bottomPad = 0.dp,
+                    glass = true,
                     onSelect = { team = it.toIntOrNull() ?: 0 },
                 )
             }
         }
 
-        val stats = selected
-        if (stats == null || stats.sections.isEmpty()) {
-            item(key = "__no_players__") { NbaEmptyHint(NbaStatsTab.BOX) }
-        } else {
-            item(key = "__table__") { NbaPlayerTable(stats) }
+        // 1.402：客队 / 主队切换只让下方球员表格滑入滑出，上方球队分段条保持不动；
+        // 表格本身支持横向滚动查看列，因此这里不做左右滑动切球队。
+        item(key = "__table__") {
+            TabSlideSection(
+                targetState = team,
+                tabIndex = { it },
+                modifier = Modifier.fillMaxWidth(),
+            ) { teamPage ->
+                val pageStats = if (teamPage == 0) box.away else box.home
+                if (pageStats == null || pageStats.sections.isEmpty()) {
+                    Box(
+                        Modifier.fillMaxWidth().padding(vertical = 36.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        NbaEmptyHint(NbaStatsTab.BOX)
+                    }
+                } else {
+                    NbaPlayerTable(pageStats)
+                }
+            }
         }
 
         // 1.224d：表下方两块 —— 球员 PK / 本场数据帝。

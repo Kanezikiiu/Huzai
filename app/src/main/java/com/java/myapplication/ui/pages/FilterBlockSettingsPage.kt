@@ -62,8 +62,15 @@ import com.java.myapplication.data.HupuPrefs
 import com.java.myapplication.data.blacklistProfileId
 import com.java.myapplication.data.formatBlacklistTime
 import com.java.myapplication.ui.components.Chip
+import com.java.myapplication.ui.components.LiquidSearchField
+import com.java.myapplication.ui.components.LiquidTextField
+import com.java.myapplication.ui.components.HelpDialog
+import com.java.myapplication.ui.components.HelpIconButton
+import com.java.myapplication.ui.components.HelpSection
 import com.java.myapplication.ui.components.HupuIcons
 import com.java.myapplication.ui.components.CenteredTopBar
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.java.myapplication.ui.glass.FrostedHeaderLayout
 import com.java.myapplication.ui.components.LiquidBackButton
 import com.java.myapplication.ui.components.SecondaryPage
@@ -113,6 +120,7 @@ fun FilterBlockSettingsPage(
         onDispose { if (pageEntered) { pageEntered = false; SecondaryPage.exit() } }
     }
     var closing by remember { mutableStateOf(false) }
+    var helpOpen by remember { mutableStateOf(false) }
     LaunchedEffect(closing) {
         if (closing) {
             if (pageEntered) { pageEntered = false; SecondaryPage.exit() }
@@ -121,7 +129,12 @@ fun FilterBlockSettingsPage(
         }
     }
     PredictiveBackHandler { events ->
-        if (closing) {
+        if (helpOpen && !closing) {
+            events.collect { }
+            helpOpen = false
+            return@PredictiveBackHandler
+        }
+        if (closing || helpOpen) {
             events.collect { }
             return@PredictiveBackHandler
         }
@@ -201,6 +214,12 @@ fun FilterBlockSettingsPage(
     // ---------- 二级 Tab：0 = 关键词过滤，1 = 黑名单 ----------
     var tab by remember { mutableIntStateOf(0) }
     val filterTabSwipeState = rememberTabSwipeState()
+    // 1.388：帮助弹窗采样层（记录本页内容像素；弹窗为其后续兄弟节点）
+    val dialogBg = MaterialTheme.colorScheme.background
+    val backdrop = rememberLayerBackdrop {
+        drawRect(dialogBg)
+        drawContent()
+    }
 
     Box(
         Modifier
@@ -218,6 +237,7 @@ fun FilterBlockSettingsPage(
             CenteredTopBar(
                 title = "过滤与屏蔽",
                 onBack = { closing = true },
+                actions = { HelpIconButton { helpOpen = true } },
             )
             // 二级 Tab 条（复用三大页顶部横滑条同款玻璃胶囊 Chip）
             Row(
@@ -226,12 +246,12 @@ fun FilterBlockSettingsPage(
                     .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Chip(text = "关键词过滤", selected = tab == 0, onClick = { tab = 0 })
-                Chip(text = "黑名单", selected = tab == 1, onClick = { tab = 1 })
+                Chip(text = "关键词过滤", selected = tab == 0, glass = true, onClick = { tab = 0 })
+                Chip(text = "黑名单", selected = tab == 1, glass = true, onClick = { tab = 1 })
             }
             },
         ) { topInset ->
-        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
             // 内容区：左右滑动切换 Tab（与三大页同款 tabSwipeSwitch）
             Box(
                 Modifier
@@ -257,14 +277,6 @@ fun FilterBlockSettingsPage(
                             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp + topInset, bottom = 140.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        item(key = "filter-intro") {
-                            Text(
-                                "含有被过滤关键词的条目/评论将不显示。标题、分区过滤作用于首页/专区/搜索的帖子条目；评论过滤作用于帖子回复、楼中楼与评分页评论。",
-                                fontSize = 12.sp,
-                                lineHeight = 18.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
                         item(key = "grp-title") { KeywordGroup("标题关键词", "命中后帖子不显示", kw.title, "title", ::add, ::remove) }
                         item(key = "grp-zone") { KeywordGroup("分区关键词", "命中版块的帖子不显示", kw.zone, "zone", ::add, ::remove) }
                         item(key = "grp-comment") { KeywordGroup("评论关键词", "命中的评论不显示", kw.comment, "comment", ::add, ::remove) }
@@ -277,14 +289,6 @@ fun FilterBlockSettingsPage(
                             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp + topInset, bottom = 140.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        item(key = "bl-intro") {
-                            Text(
-                                "被拉黑的人发布的帖子、回复、楼中楼与评分评论都不会再显示。帖子正文（主楼）不受影响——你仍可以从他的主页或链接打开他的帖子阅读。黑名单只存在本机，不会通知对方，也不会影响服务端数据。",
-                                fontSize = 12.sp,
-                                lineHeight = 18.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
                         item(key = "bl-header") {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
@@ -304,70 +308,13 @@ fun FilterBlockSettingsPage(
                         // 1.226：搜索框（成员较多时用；按昵称或用户 id 都行）
                         if (entries.isNotEmpty()) {
                             item(key = "bl-search") {
-                                // 1.226：**与搜索页同款**的胶囊输入框（BasicTextField + 落影 + 22dp 圆角）
-                                Box(
-                                    Modifier
-                                        .fillMaxWidth()
-                                        .height(44.dp)
-                                        .liquidElevation(RoundedCornerShape(22.dp), isAppDarkTheme())
-                                        .clip(RoundedCornerShape(22.dp))
-                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
-                                    contentAlignment = Alignment.CenterStart,
-                                ) {
-                                    Row(
-                                        Modifier.fillMaxWidth().padding(horizontal = 14.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        Icon(
-                                            HupuIcons.SearchOutlined,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(18.dp),
-                                        )
-                                        Spacer(Modifier.width(8.dp))
-                                        Box(
-                                            Modifier.weight(1f),
-                                            contentAlignment = Alignment.CenterStart,
-                                        ) {
-                                            if (blQuery.isEmpty()) {
-                                                Text(
-                                                    "搜索昵称或用户 id",
-                                                    fontSize = 14.sp,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                )
-                                            }
-                                            BasicTextField(
-                                                value = blQuery,
-                                                onValueChange = { blQuery = it },
-                                                singleLine = true,
-                                                textStyle = LocalTextStyle.current.copy(
-                                                    fontSize = 14.sp,
-                                                    color = MaterialTheme.colorScheme.onSurface,
-                                                ),
-                                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                                                modifier = Modifier.fillMaxWidth(),
-                                            )
-                                        }
-                                        if (blQuery.isNotEmpty()) {
-                                            Spacer(Modifier.width(6.dp))
-                                            Box(
-                                                Modifier
-                                                    .size(22.dp)
-                                                    .clip(CircleShape)
-                                                    .clickable { blQuery = "" },
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Icon(
-                                                    HupuIcons.Close,
-                                                    contentDescription = "清空",
-                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                    modifier = Modifier.size(16.dp),
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
+                                // 1.226：**与搜索页同款**的胶囊输入框；1.414：升级为液态玻璃搜索框
+                                LiquidSearchField(
+                                    value = blQuery,
+                                    onValueChange = { blQuery = it },
+                                    placeholder = "搜索昵称或用户 id",
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
                             }
                         }
                         if (entries.isEmpty()) {
@@ -405,19 +352,41 @@ fun FilterBlockSettingsPage(
                                 )
                             }
                         }
-                        item(key = "note") {
-                            Text(
-                                "说明：过滤只作用于已经加载进来的列表，不会改变服务端的翻页与计数，因此列表条数、回复数可能比网页版少。",
-                                fontSize = 11.sp,
-                                lineHeight = 16.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
                     }
                 }
                 }
             }
         }
+        }
+        if (helpOpen) {
+            HelpDialog(
+                backdrop = backdrop,
+                title = "说明",
+                sections = if (tab == 0) {
+                    listOf(
+                        HelpSection(
+                            heading = "关键词过滤",
+                            body = "含有被过滤关键词的条目/评论将不显示。标题、分区过滤作用于首页/专区/搜索的帖子条目；评论过滤作用于帖子回复、楼中楼与评分页评论。",
+                        ),
+                        HelpSection(
+                            heading = "统计与翻页",
+                            body = "过滤只作用于已经加载进来的列表，不会改变服务端的翻页与计数，因此列表条数、回复数可能比网页版少。",
+                        ),
+                    )
+                } else {
+                    listOf(
+                        HelpSection(
+                            heading = "黑名单",
+                            body = "被拉黑的人发布的帖子、回复、楼中楼与评分评论都不会再显示。帖子正文（主楼）不受影响——你仍可以从他的主页或链接打开他的帖子阅读。黑名单只存在本机，不会通知对方，也不会影响服务端数据。",
+                        ),
+                        HelpSection(
+                            heading = "统计与翻页",
+                            body = "过滤只作用于已经加载进来的列表，不会改变服务端的翻页与计数，因此列表条数、回复数可能比网页版少。",
+                        ),
+                    )
+                },
+                onDismiss = { helpOpen = false },
+            )
         }
         // 顶部提示（未登录 / 已移除）
     }
@@ -449,25 +418,18 @@ private fun KeywordGroup(
             Text("$hint · ${words.size}/${HupuPrefs.MAX_FILTER_KEYWORDS}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         var input by remember { mutableStateOf("") }
-        OutlinedTextField(
-            colors = huzaiFieldColors(container = false),
+        // 1.415：关键词输入框改为液态玻璃风格（回车添加；有内容时右侧显示清空按钮）
+        LiquidTextField(
             value = input,
             onValueChange = { input = it },
-            // 1.223c: 输入框补悬浮感（与返回键同源、同款落影）
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
-            placeholder = { Text("输入关键词，回车添加", fontSize = 13.sp) },
-            singleLine = true,
+            placeholder = "输入关键词，回车添加",
+            modifier = Modifier.fillMaxWidth(),
+            height = 48.dp,
             shape = RoundedCornerShape(16.dp),
-            trailingIcon = {
-                if (input.isNotEmpty()) {
-                    IconButton(onClick = { input = "" }) {
-                        Icon(Icons.Rounded.Close, contentDescription = "清空", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            },
+            fontSize = 13.sp,
+            placeholderFontSize = 13.sp,
+            trailingIcon = if (input.isNotEmpty()) HupuIcons.Close else null,
+            onTrailingClick = { input = "" },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
             keyboardActions = KeyboardActions(onDone = {
                 onAdd(kind, input) { input = "" }

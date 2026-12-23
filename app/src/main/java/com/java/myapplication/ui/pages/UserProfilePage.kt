@@ -4,6 +4,7 @@ import androidx.activity.compose.PredictiveBackHandler
 import kotlin.coroutines.cancellation.CancellationException
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -25,6 +26,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -44,6 +46,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -55,8 +58,11 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -88,6 +94,9 @@ import com.java.myapplication.ui.glass.LiquidGlassButton
 import com.java.myapplication.ui.glass.LiquidGlassCard
 import com.java.myapplication.ui.glass.buttonBorder
 import com.java.myapplication.ui.glass.buttonFill
+import com.java.myapplication.ui.glass.liquidElevation
+import com.java.myapplication.ui.glass.topBarGlassBorder
+import com.java.myapplication.ui.glass.topBarGlassSurface
 import com.java.myapplication.ui.glass.liquidPressTransform
 import com.java.myapplication.ui.glass.rememberLiquidHighlight
 import com.kyant.backdrop.backdrops.layerBackdrop
@@ -99,6 +108,10 @@ import com.java.myapplication.ui.components.CenteredTopBar
 import com.java.myapplication.ui.glass.FrostedHeaderLayout
 import com.java.myapplication.ui.components.LiquidBackButton
 import com.java.myapplication.ui.components.LiquidIconButton
+import com.java.myapplication.ui.components.TabSlideContent
+import com.java.myapplication.ui.components.rememberTabSwipeState
+import com.java.myapplication.ui.components.tabSwipeSwitch
+import com.java.myapplication.ui.components.tabSwipeTargetIndex
 import com.java.myapplication.ui.components.HuzaiToast
 
 /**
@@ -131,11 +144,6 @@ fun UserProfilePage(
     var tab by remember { mutableIntStateOf(0) } // 0=\u53d1\u5e16 1=\u56de\u5e16 2=\u63a8\u8350 3=\u6536\u85cf 4=\u5173\u6ce8
     // \u5355\u8def\u5f84\uff1a\u767b\u5f55\u540e\u624d\u53ef\u67e5\u770b\u4e3b\u9875\uff0c\u4e0d\u518d\u56de\u9000\u79fb\u52a8\u7248 SSR
     val logged = HupuAccount.isLoggedIn
-    val listState = remember { mutableStateListOf<ListItem>() }
-    var listEndReached by remember { mutableStateOf(false) }
-    var listLoading by remember { mutableStateOf(false) }
-    var listPage by remember { mutableStateOf(1) }
-    var replyCursor by remember { mutableStateOf(0L) }
     var followType by remember { mutableStateOf(1) }
     // 1.127 本地关注态（服务端无关注状态查询，见 HupuFollowStore）；null = 未知/不适用
     // 入参可能是短 puid（关注列表入口）或 euid：能确定「已关注」就第一帧直接渲染
@@ -397,93 +405,126 @@ fun UserProfilePage(
             }
         }
     }
-    // ---------- \u767b\u5f55\u6001\u4e94 Tab \u5217\u8868\u52a0\u8f7d ----------
-    val listLs = rememberLazyListState()
+    // ---------- 用户主页 Tab：每页各自维护列表状态，支持左右跟手滑动切换 ----------
     // 1.193: Tab 行横滑状态提到页面级 —— 若 remember 写在 LazyColumn item 内部，
     // 该 item 划出屏幕被回收后滚动位置会被重置回最左。
     val tabsScroll = rememberScrollState()
-    // \u5217\u8868\u4ee3\u9645\uff1a\u4efb\u4f55\u5207\u6362\uff08tab/followType/profile \u5c31\u7eea\uff09\u90fd\u4f5c\u5e9f\u5728\u9014\u8bf7\u6c42\u7684\u5199\u5165\uff0c\u9632\u6b62\u4e32\u5217\u8868
-    var listEpoch by remember { mutableIntStateOf(0) }
-    LaunchedEffect(euid, profile, tab, followType) {
-        val prof = profile ?: return@LaunchedEffect
-        listEpoch++
-        val myEpoch = listEpoch
-        if (!prof.isSelf && tab == 3) { tab = 0; return@LaunchedEffect }
-        listLoading = true
-        listEndReached = false
-        listPage = 1
-        listState.clear()
-        when (tab) {
-            0 -> {
-                val its = repo.spaceThreads(euid, 1)
-                if (myEpoch != listEpoch) return@LaunchedEffect
-                listState.addAll(its.map { ListItem.Th(it) })
-                if (its.size < 30) listEndReached = true
-            }
-            1 -> {
-                val pr = repo.spaceReplies(euid, 1)
-                if (myEpoch != listEpoch) return@LaunchedEffect
-                replyCursor = pr.second
-                listState.addAll(pr.first.map { ListItem.Rp(it) })
-                if (pr.first.isEmpty()) listEndReached = true
-            }
-            2 -> {
-                val its = repo.spaceRecommends(euid, 1)
-                if (myEpoch != listEpoch) return@LaunchedEffect
-                listState.addAll(its.map { ListItem.Th(it) })
-                if (its.size < 30) listEndReached = true
-            }
-            3 -> {
-                val its = repo.spaceFavorites(euid, 1)
-                if (myEpoch != listEpoch) return@LaunchedEffect
-                listState.addAll(its.map { ListItem.Th(it) })
-                if (its.size < 30) listEndReached = true
-            }
-            4 -> {
-                val its = repo.spaceFollows(euid, followType, 1)
-                if (myEpoch != listEpoch) return@LaunchedEffect
-                listState.addAll(its.map { ListItem.Fo(it) })
-                if (its.size < 30) listEndReached = true
-            }
-        }
-        listLoading = false
-    }
-    // \u6eda\u52a8\u5230\u5e95\u7ffb\u4e0b\u4e00\u9875\uff1a\u6bcf\u6b21\u89e6\u53d1\u53ea\u8bf7\u4e00\u9875\uff0c\u4e0d\u4f1a\u4e00\u6b21\u8dd1\u5b8c\u6240\u6709\u5206\u9875
-    LaunchedEffect(listLs, euid, profile, tab, followType) {
-        snapshotFlow { listLs.reachedBottom }
-            .collect { atEndNow ->
-                if (!atEndNow || listLoading || listEndReached) return@collect
-                listLoading = true
-                when (tab) {
+    // 1.394：与首页 / 专区 / 搜索结果同款的 Tab 左右滑动切换
+    val profileSwipeState = rememberTabSwipeState()
+    // 1.400：信息流列表状态按页面 key 持久化（资料卡 / Tab 条静止后，由当前信息流滚动驱动头部收起）
+    val feedListStates = remember(euid) { mutableMapOf<String, LazyListState>() }
+    fun feedListStateFor(key: String): LazyListState = feedListStates.getOrPut(key) { LazyListState() }
+    // 1.401：信息流数据缓存提到页面级 —— 滑动预览页与松手提交后的正式页共用同一份状态，
+    // 避免预览加载一次、提交重建后又加载一次；同一页面在本页存活期内只拉一次首屏。
+    val feedStates = remember(euid) { mutableMapOf<String, ProfileFeedState>() }
+    fun feedStateFor(key: String): ProfileFeedState = feedStates.getOrPut(key) { ProfileFeedState() }
+
+    fun ensureFeedLoaded(spec: ProfileFeedSpec) {
+        val st = feedStateFor(spec.key)
+        if (st.loaded || st.loading) return
+        val prof = profile ?: return
+        if (!logged) return
+        if (spec.tab == 3 && !prof.isSelf) return
+        st.loading = true
+        st.endReached = false
+        st.page = 1
+        scope.launch {
+            try {
+                when (spec.tab) {
                     0 -> {
-                        val its = repo.spaceThreads(euid, listPage + 1)
-                        if (its.isEmpty()) listEndReached = true
-                        else { listPage++; listState.addAll(its.map { ListItem.Th(it) }) }
+                        val its = repo.spaceThreads(euid, 1)
+                        st.items.addAll(its.map { ListItem.Th(it) })
+                        st.endReached = its.size < 30
                     }
                     1 -> {
-                        val pr = repo.spaceReplies(euid, listPage + 1, replyCursor)
-                        if (pr.first.isEmpty()) listEndReached = true
-                        else { listPage++; replyCursor = pr.second; listState.addAll(pr.first.map { ListItem.Rp(it) }) }
+                        val pr = repo.spaceReplies(euid, 1)
+                        st.cursor = pr.second
+                        st.items.addAll(pr.first.map { ListItem.Rp(it) })
+                        st.endReached = pr.first.isEmpty()
                     }
                     2 -> {
-                        val its = repo.spaceRecommends(euid, listPage + 1)
-                        if (its.isEmpty()) listEndReached = true
-                        else { listPage++; listState.addAll(its.map { ListItem.Th(it) }) }
+                        val its = repo.spaceRecommends(euid, 1)
+                        st.items.addAll(its.map { ListItem.Th(it) })
+                        st.endReached = its.size < 30
                     }
                     3 -> {
-                        val its = repo.spaceFavorites(euid, listPage + 1)
-                        if (its.isEmpty()) listEndReached = true
-                        else { listPage++; listState.addAll(its.map { ListItem.Th(it) }) }
+                        val its = repo.spaceFavorites(euid, 1)
+                        st.items.addAll(its.map { ListItem.Th(it) })
+                        st.endReached = its.size < 30
                     }
                     4 -> {
-                        val its = repo.spaceFollows(euid, followType, listPage + 1)
-                        if (its.isEmpty()) listEndReached = true
-                        else { listPage++; listState.addAll(its.map { ListItem.Fo(it) }) }
+                        val its = repo.spaceFollows(euid, spec.followType, 1)
+                        st.items.addAll(its.map { ListItem.Fo(it) })
+                        st.endReached = its.size < 30
                     }
-                    else -> listEndReached = true
                 }
-                listLoading = false
+                st.loaded = true
+            } finally {
+                st.loading = false
             }
+        }
+    }
+
+    fun loadMoreFeed(spec: ProfileFeedSpec) {
+        val st = feedStateFor(spec.key)
+        if (!logged || st.loading || !st.loaded || st.endReached) return
+        val prof = profile ?: return
+        if (spec.tab == 3 && !prof.isSelf) return
+        st.loading = true
+        scope.launch {
+            try {
+                when (spec.tab) {
+                    0 -> {
+                        val its = repo.spaceThreads(euid, st.page + 1)
+                        if (its.isEmpty()) st.endReached = true
+                        else {
+                            st.page += 1
+                            st.items.addAll(its.map { ListItem.Th(it) })
+                        }
+                    }
+                    1 -> {
+                        val pr = repo.spaceReplies(euid, st.page + 1, st.cursor)
+                        if (pr.first.isEmpty()) st.endReached = true
+                        else {
+                            st.page += 1
+                            st.cursor = pr.second
+                            st.items.addAll(pr.first.map { ListItem.Rp(it) })
+                        }
+                    }
+                    2 -> {
+                        val its = repo.spaceRecommends(euid, st.page + 1)
+                        if (its.isEmpty()) st.endReached = true
+                        else {
+                            st.page += 1
+                            st.items.addAll(its.map { ListItem.Th(it) })
+                        }
+                    }
+                    3 -> {
+                        val its = repo.spaceFavorites(euid, st.page + 1)
+                        if (its.isEmpty()) st.endReached = true
+                        else {
+                            st.page += 1
+                            st.items.addAll(its.map { ListItem.Th(it) })
+                        }
+                    }
+                    4 -> {
+                        val its = repo.spaceFollows(euid, spec.followType, st.page + 1)
+                        if (its.isEmpty()) st.endReached = true
+                        else {
+                            st.page += 1
+                            st.items.addAll(its.map { ListItem.Fo(it) })
+                        }
+                    }
+                }
+            } finally {
+                st.loading = false
+            }
+        }
+    }
+
+    // 账号身份变化（例如刷新后确认是否本人）时，若停在仅本人可见的「收藏」页则回到发帖页
+    LaunchedEffect(profile?.isSelf) {
+        if (profile?.isSelf == false && tab == 3) tab = 0
     }
     Box(
         Modifier
@@ -546,16 +587,115 @@ fun UserProfilePage(
                         if (logged) ({ tab = 4; followType = 2 }) else null
                     val openFollowing: (() -> Unit)? =
                         if (logged) ({ tab = 4; followType = 1 }) else null
-                    LazyColumn(
-                        state = listLs,
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                            start = 16.dp, end = 16.dp, top = 4.dp + topInset, bottom = 24.dp,
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        // \u8d44\u6599\u5361\uff08\u65e0\u80cc\u666f\u56fe\uff09
-                        item(key = "card") {
+                    val openPm: (() -> Unit)? = if (!p.isSelf && p.puid.isNotEmpty()) {
+                        {
+                            pmConv = PmConversation(
+                                puid = p.puid.toLongOrNull() ?: 0L,
+                                sid = 0L,
+                                name = p.name,
+                                avatar = p.avatar.ifEmpty { null },
+                                lastContent = "",
+                                lastTime = 0L,
+                                unread = 0,
+                                isSystem = false,
+                            )
+                            pmEpoch++
+                        }
+                    } else null
+                    // 1.400：信息流分页顺序（主 Tab；关注页再拆成两个二级页）—— 用于滑动方向和手势切换
+                    val feedPages = remember(logged, p.isSelf) {
+                        when {
+                            !logged -> listOf(
+                                ProfileFeedSpec(0, 1),
+                                ProfileFeedSpec(1, 1),
+                            )
+                            p.isSelf -> listOf(
+                                ProfileFeedSpec(0, 1),
+                                ProfileFeedSpec(1, 1),
+                                ProfileFeedSpec(2, 1),
+                                ProfileFeedSpec(3, 1),
+                                ProfileFeedSpec(4, 1),
+                                ProfileFeedSpec(4, 2),
+                            )
+                            else -> listOf(
+                                ProfileFeedSpec(0, 1),
+                                ProfileFeedSpec(1, 1),
+                                ProfileFeedSpec(2, 1),
+                                ProfileFeedSpec(4, 1),
+                                ProfileFeedSpec(4, 2),
+                            )
+                        }
+                    }
+                    val feedSpec = ProfileFeedSpec(tab, if (tab == 4) followType else 1)
+                    fun swipeFeed(delta: Int) {
+                        val next = tabSwipeTargetIndex(
+                            feedPages.indexOf(feedSpec), delta, feedPages.size,
+                        ) ?: return
+                        val target = feedPages[next]
+                        tab = target.tab
+                        if (target.tab == 4) followType = target.followType
+                    }
+                    val activeListState = feedListStateFor(feedSpec.key)
+                    var headerPx by remember { mutableIntStateOf(0) }
+                    val density = LocalDensity.current
+                    // 资料卡 + Tab 条总高度（含顶栏避让）作为信息流首个占位；滚动时按当前信息流位移同步收起
+                    val collapsePx by remember(activeListState) {
+                        derivedStateOf {
+                            if (headerPx <= 0) 0
+                            else if (activeListState.firstVisibleItemIndex == 0) {
+                                activeListState.firstVisibleItemScrollOffset.coerceAtMost(headerPx)
+                            } else headerPx
+                        }
+                    }
+                    val headerHeight = with(density) { headerPx.toDp() }
+                    Box(Modifier.fillMaxSize()) {
+                        // 1.400：只有 Tab 条下面的信息流参与左右滑动与页面切换动画；
+                        // 资料卡与 Tab 条（含关注二级分组）作为静止头部覆盖在上方，不参与切换动画。
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .then(
+                                    if (logged) Modifier.tabSwipeSwitch(
+                                        onPrevious = { swipeFeed(-1) },
+                                        onNext = { swipeFeed(1) },
+                                        state = profileSwipeState,
+                                    ) else Modifier
+                                ),
+                        ) {
+                            TabSlideContent(
+                                targetState = feedSpec,
+                                tabIndex = { spec -> feedPages.indexOf(spec).coerceAtLeast(0) },
+                                modifier = Modifier.fillMaxSize(),
+                                swipeState = profileSwipeState,
+                                pageStates = feedPages,
+                            ) { spec ->
+                                ProfileFeedPage(
+                                    p = p,
+                                    logged = logged,
+                                    selectedTab = spec.tab,
+                                    followType = spec.followType,
+                                    state = feedStateFor(spec.key),
+                                    listLs = feedListStateFor(spec.key),
+                                    headerSpacerHeight = headerHeight,
+                                    onLoad = { ensureFeedLoaded(spec) },
+                                    onLoadMore = { loadMoreFeed(spec) },
+                                    onOpenThread = { openDetail(it) },
+                                    onOpenUser = { pu -> if (pu.isNotEmpty()) userPageStack.add(pu) },
+                                )
+                            }
+                        }
+                        // 静止头部：资料卡 + 主 Tab 条 + 关注二级 Tab。纵向随信息流滚动收起，横向不随切换滑动。
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .zIndex(1f)
+                                .graphicsLayer { translationY = -collapsePx.toFloat() }
+                                .background(MaterialTheme.colorScheme.background)
+                                .onSizeChanged { headerPx = it.height }
+                                .padding(top = topInset)
+                                .padding(horizontal = 16.dp),
+                        ) {
+                            Spacer(Modifier.height(4.dp))
                             ProfileCard(
                                 p = p,
                                 onOpenFollowers = openFollowers,
@@ -564,158 +704,41 @@ fun UserProfilePage(
                                 followed = followed,
                                 followBusy = followBusy,
                                 onToggleFollow = { toggleFollow() },
-                                onPm = if (!p.isSelf && p.puid.isNotEmpty()) {
-                                    {
-                                        pmConv = PmConversation(
-                                            puid = p.puid.toLongOrNull() ?: 0L,
-                                            sid = 0L,
-                                            name = p.name,
-                                            avatar = p.avatar.ifEmpty { null },
-                                            lastContent = "",
-                                            lastTime = 0L,
-                                            unread = 0,
-                                            isSystem = false,
-                                        )
-                                        pmEpoch++
-                                    }
-                                } else null,
+                                onPm = openPm,
                             )
-                        }
-                        // \u53cc Tab
-                        item(key = "tabs") {
-                            // 1.193: Tab 行改为「可横向滑动」。
-                            // 依据：登录态 5 个 chip 实测总宽 ≈370dp，而可用宽度只有 328dp
-                            //（360dp 屏 − 两侧 16dp 内容边距），窄屏必然溢出。
-                            // 为什么不改等宽分段：chip 文本带计数（「发帖 1.2万」）长度可变，
-                            // 等宽会截断计数；折行则破坏「一排 tab」的视觉语义。
+                            Spacer(Modifier.height(10.dp))
+                            // 1.193: Tab 行可横向滑动（登录态 5 个 chip 窄屏会溢出）
+                            // 1.413：上下各 3dp 内边距在滚动视口内，给玻璃 Tab 按压形变留余量
                             Row(
                                 Modifier
                                     .fillMaxWidth()
-                                    .horizontalScroll(tabsScroll),
+                                    .horizontalScroll(tabsScroll)
+                                    .padding(vertical = 3.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                // \u767b\u5f55\u6001\u4e94 Tab\uff08\u8ba1\u6570\u5bf9\u9f50 PC \u5b98\u65b9\u6620\u5c04\uff1a\u53d1\u8d34=bbs_msg_count\uff0c\u56de\u5e16=bbs_post_count\uff09\uff1b\u672a\u767b\u5f55\u4ec5\u4e24 Tab
                                 if (logged) {
-                                    TabChip("\u53d1\u5e16 ${formatCount(p.msgCount)}", tab == 0) { tab = 0 }
-                                    TabChip("\u56de\u5e16 ${formatCount(p.postCount)}", tab == 1) { tab = 1 }
-                                    TabChip("\u63a8\u8350 ${formatCount(p.recommendCount)}", tab == 2) { tab = 2 }
-                                    if (p.isSelf) TabChip("\u6536\u85cf", tab == 3) { tab = 3 }
-                                    TabChip("\u5173\u6ce8", tab == 4) { tab = 4 }
+                                    TabChip("发帖 ${formatCount(p.msgCount)}", tab == 0) { tab = 0 }
+                                    TabChip("回帖 ${formatCount(p.postCount)}", tab == 1) { tab = 1 }
+                                    TabChip("推荐 ${formatCount(p.recommendCount)}", tab == 2) { tab = 2 }
+                                    if (p.isSelf) TabChip("收藏", tab == 3) { tab = 3 }
+                                    TabChip("关注", tab == 4) { tab = 4 }
                                 } else {
-                                    TabChip("\u53d1\u5e16 ${formatCount(p.msgCount)}", tab == 0) { tab = 0 }
-                                    TabChip("\u56de\u5e16 ${formatCount(p.postCount)}", tab == 1) { tab = 1 }
+                                    TabChip("发帖 ${formatCount(p.msgCount)}", tab == 0) { tab = 0 }
+                                    TabChip("回帖 ${formatCount(p.postCount)}", tab == 1) { tab = 1 }
                                 }
                             }
-                        }
-                        if (!logged) {
-                            item(key = "nologin") {
-                                Text(
-                                    "\u767b\u5f55\u540e\u624d\u80fd\u67e5\u770b\u4e3b\u9875\uff0c\u8bf7\u5148\u5728\u300c\u6211\u7684\u300d\u9875\u767b\u5f55\u864e\u6251\u8d26\u53f7",
-                                    fontSize = 14.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
-                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                )
-                            }
-                        } else if (logged) {
-                            // \u5173\u6ce8 tab \u4e8c\u7ea7\u5206\u7ec4
-                            if (tab == 4) {
-                                item(key = "followType") {
-                                    Row(Modifier.padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        TabChip(if (p.isSelf) "\u6211\u5173\u6ce8\u7684" else "TA\u5173\u6ce8\u7684", followType == 1) { if (followType != 1) followType = 1 }
-                                        TabChip(if (p.isSelf) "\u5173\u6ce8\u6211\u7684" else "\u5173\u6ce8TA\u7684", followType == 2) { if (followType != 2) followType = 2 }
+                            // 关注 Tab 的二级分组（同样属于 Tab 条，不参与信息流切换动画）
+                            if (logged && tab == 4) {
+                                Spacer(Modifier.height(10.dp))
+                                Row(
+                                    Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    TabChip(if (p.isSelf) "我关注的" else "TA关注的", followType == 1) {
+                                        if (followType != 1) followType = 1
                                     }
-                                }
-                            }
-                            itemsIndexed(listState) { _, li ->
-                                val li = li
-                                when (li) {
-                                    is ListItem.Th -> ProfileThreadRow(li.t) {
-                                        openDetail(
-                                            HupuThread(
-                                            tid = li.t.tid,
-                                            title = li.t.title,
-                                            lights = li.t.recommendNum,
-                                            replies = li.t.replies,
-                                            cover = li.t.cover,
-                                            // 1.223w: 带上版块名——否则从用户主页进帖子时 addHistory 会把
-                                            // topicName 写成空，浏览记录里就看不到专区
-                                            topic = li.t.forumName.takeIf { it.isNotBlank() }
-                                                ?.let { n -> com.java.myapplication.data.HupuTopic(name = n) },
-                                        ),
-                                        )
-                                    }
-                                    is ListItem.Rp -> ProfileReplyRow(li.r) {
-                                        if (li.r.tid.isNotEmpty()) {
-                                            openDetail(HupuThread(tid = li.r.tid, title = li.r.threadTitle))
-                                        }
-                                    }
-                                    is ListItem.Fo -> ProfileFollowRow(li.f) { pu -> if (pu.isNotEmpty()) userPageStack.add(pu) }
-                                }
-                            }
-                            if (listState.isEmpty() && !listLoading && listEndReached) {
-                                item(key = "emptyList") {
-                                    val who = if (p.isSelf) "\u4f60" else "TA"
-                                    val emptyMsg = when (tab) {
-                                        0 -> "${who}\u8fd8\u6ca1\u6709\u53d1\u8fc7\u5e16\u5b50"
-                                        1 -> "${who}\u8fd8\u6ca1\u6709\u56de\u8fc7\u5e16"
-                                        2 -> "${who}\u8fd8\u6ca1\u6709\u63a8\u8350\u8fc7\u5185\u5bb9"
-                                        3 -> "${who}\u8fd8\u6ca1\u6709\u6536\u85cf\u4efb\u4f55\u5185\u5bb9"
-                                        else -> if (followType == 1) "${who}\u8fd8\u6ca1\u6709\u5173\u6ce8\u7684\u4eba" else "${who}\u8fd8\u6ca1\u6709\u7c89\u4e1d"
-                                    }
-                                    Column(
-                                        // 1.59 空态改视口 42% 高：满屏空态使列表总高超一屏，
-                                        // 可把资料卡滑出屏；0.42f 叠在 header 后不超屏，滚动距离≈0
-                                        Modifier.fillParentMaxHeight(0.42f).fillMaxWidth(),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.Center,
-                                    ) {
-                                        Text(
-                                            "(\u00b4\u30fb\u03c9\u30fb`)",
-                                            fontSize = 22.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                        Spacer(Modifier.height(6.dp))
-                                        Text(
-                                            emptyMsg,
-                                            fontSize = 13.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                        )
-                                    }
-                                }
-                            }
-                            if (listLoading) {
-                                item(key = "footLoading") {
-                                    Box(Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
-                                        CircularProgressIndicator(Modifier.size(22.dp))
-                                    }
-                                }
-                            } else if (!listEndReached) {
-                                item(key = "footSentinel") { Spacer(Modifier.height(1.dp)) }
-                            }
-                        } else if (tab == 0) {
-                            items(p.threads, key = { it.tid }) { t ->
-                                ProfileThreadRow(t) {
-                                    openDetail(
-                                        HupuThread(
-                                            tid = t.tid,
-                                            title = t.title,
-                                            lights = t.recommendNum,
-                                            replies = t.replies,
-                                            cover = t.cover,
-                                            // 1.223w: 同理带上版块名（见上）
-                                            topic = t.forumName.takeIf { it.isNotBlank() }
-                                                ?.let { n -> com.java.myapplication.data.HupuTopic(name = n) },
-                                        ),
-                                    )
-                                }
-                            }
-                        } else {
-                            items(p.replies, key = { it.pid }) { r ->
-                                ProfileReplyRow(r) {
-                                    if (r.tid.isNotEmpty()) {
-                                        openDetail(HupuThread(tid = r.tid, title = r.threadTitle))
+                                    TabChip(if (p.isSelf) "关注我的" else "关注TA的", followType == 2) {
+                                        if (followType != 2) followType = 2
                                     }
                                 }
                             }
@@ -892,6 +915,155 @@ fun UserProfilePage(
         }
     }
 }
+
+/** 1.401：用户主页单页信息流缓存（跨预览页 / 正式页共享，防止左右滑动切页时重复加载） */
+private class ProfileFeedState {
+    val items = mutableStateListOf<ListItem>()
+    var loaded by mutableStateOf(false)
+    var loading by mutableStateOf(false)
+    var endReached by mutableStateOf(false)
+    var page by mutableStateOf(1)
+    var cursor by mutableStateOf(0L)
+}
+
+/** 1.400：用户主页信息流分页标识（关注 Tab 再按 followType 拆成两页） */
+private data class ProfileFeedSpec(val tab: Int, val followType: Int) {
+    val key: String get() = if (tab == 4) "4_$followType" else "$tab"
+}
+
+/**
+ * 1.400：用户主页信息流页（只包含 Tab 条下方的分页列表）。
+ *
+ * 资料卡与 Tab 条已经上移到外层静止头部：外层负责滚动收起与 Tab 选中态，
+ * 这里只负责当前信息流的分页渲染与滚动监听，并通过顶部占位让首条内容从头部下方开始。
+ *
+ * 1.401：首屏/分页数据由父级 [ProfileFeedState] 缓存并去重发起，左右滑动预览页与松手提交后
+ * 重建的正式页共用同一份状态，因此第二个页面只加载一次。
+ */
+@Composable
+private fun ProfileFeedPage(
+    p: HupuUserProfile,
+    logged: Boolean,
+    selectedTab: Int,
+    followType: Int,
+    state: ProfileFeedState,
+    listLs: LazyListState,
+    headerSpacerHeight: Dp,
+    onLoad: () -> Unit,
+    onLoadMore: () -> Unit,
+    onOpenThread: (HupuThread) -> Unit,
+    onOpenUser: (String) -> Unit,
+) {
+    // 进入页面（或滑动预览）时触发首屏；已加载 / 加载中的页直接复用缓存
+    LaunchedEffect(logged, p.euid, selectedTab, followType) {
+        if (logged) {
+            // 外层头部靠列表滚动量收起，进入页面时从顶部开始
+            listLs.scrollToItem(0)
+            onLoad()
+        }
+    }
+
+    // 滚动到底翻下一页：每次触发只请一页，父级缓存会保证不会并发重复请求
+    LaunchedEffect(listLs, p.euid, selectedTab, followType) {
+        snapshotFlow { listLs.reachedBottom }
+            .collect { atEndNow ->
+                if (logged && atEndNow) onLoadMore()
+            }
+    }
+
+    LazyColumn(
+        state = listLs,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+            start = 16.dp, end = 16.dp, bottom = 24.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        // 顶部占位：垫出静止头部（资料卡 + Tab 条）的高度；列表滚动时与内容一起上移
+        item(key = "headerSpacer") {
+            Spacer(Modifier.fillMaxWidth().height(headerSpacerHeight))
+        }
+        if (!logged) {
+            item(key = "nologin") {
+                Text(
+                    "登录后才能查看主页，请先在「我的」页登录虎扑账号",
+                    fontSize = 14.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+            }
+        } else {
+            itemsIndexed(state.items) { _, li ->
+                when (li) {
+                    is ListItem.Th -> ProfileThreadRow(li.t) {
+                        onOpenThread(profileThreadToHupuThread(li.t))
+                    }
+                    is ListItem.Rp -> ProfileReplyRow(li.r) {
+                        if (li.r.tid.isNotEmpty()) {
+                            onOpenThread(HupuThread(tid = li.r.tid, title = li.r.threadTitle))
+                        }
+                    }
+                    is ListItem.Fo -> ProfileFollowRow(li.f) { pu -> onOpenUser(pu) }
+                }
+            }
+            if (state.items.isEmpty() && !state.loading && state.endReached) {
+                item(key = "emptyList") {
+                    val who = if (p.isSelf) "你" else "TA"
+                    val emptyMsg = when (selectedTab) {
+                        0 -> "${who}还没有发过帖子"
+                        1 -> "${who}还没有回过帖"
+                        2 -> "${who}还没有推荐过内容"
+                        3 -> "${who}还没有收藏任何内容"
+                        else -> if (followType == 1) "${who}还没有关注的人" else "${who}还没有粉丝"
+                    }
+                    Column(
+                        // 1.59 空态改视口 42% 高：满屏空态使列表总高超一屏，
+                        // 可把资料卡滑出屏；0.42f 叠在 header 后不超屏，滚动距离≈0
+                        Modifier.fillParentMaxHeight(0.42f).fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Text(
+                            "(´・ω・`)",
+                            fontSize = 22.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            emptyMsg,
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                        )
+                    }
+                }
+            }
+            if (state.loading) {
+                item(key = "footLoading") {
+                    Box(Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(Modifier.size(22.dp))
+                    }
+                }
+            } else if (!state.endReached) {
+                item(key = "footSentinel") { Spacer(Modifier.height(1.dp)) }
+            }
+        }
+    }
+}
+
+/** 1.394：从用户主页条目构造帖子跳转对象（补上版块名，供浏览记录显示专区） */
+private fun profileThreadToHupuThread(t: HupuProfileThread): HupuThread = HupuThread(
+    tid = t.tid,
+    title = t.title,
+    lights = t.recommendNum,
+    replies = t.replies,
+    cover = t.cover,
+    // 1.223w: 带上版块名——否则从用户主页进帖子时 addHistory 会把
+    // topicName 写成空，浏览记录里就看不到专区
+    topic = t.forumName.takeIf { it.isNotBlank() }
+        ?.let { n -> com.java.myapplication.data.HupuTopic(name = n) },
+)
 
 /** 资料卡（1.193 方向A「沉浸式个人档案」，四段式）：
  *  ① 身份行：头像 72 + 昵称/Lv 徽章 + 信息行（IP 属地 · 加入天数 · 声望）
@@ -1215,24 +1387,51 @@ private fun StatCell(
 
 @Composable
 private fun TabChip(text: String, selected: Boolean, onClick: () -> Unit) {
-    // 1.192e: 材质升级为与顶部玻璃胶囊同源（选中 = 近实心磨砂 + 主题色文字；未选 = 极淡半透明）
+    // 1.192e: 材质升级为与顶部玻璃胶囊同源；1.413：改用全站统一的玻璃 Tab 材质
+    // （白提亮选中 + 压灰未选 + 液体按压形变 / 高光 + 统一描边 / 落影；无 backdrop 时自动走渐变玻璃底）
     val dark = isAppDarkTheme()
-    Text(
-        text,
-        fontSize = 12.sp,
-        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier
-            // 1.192f: 改走 glassPress —— 与主页横滑条 Chip 完全一致的 spring 缩放
-            //（此前用 clickable 的默认 ripple，表现成「压暗」，与主页手感不一致）
-            .glassPress(
-                shape = RoundedCornerShape(999.dp),
-                fill = glassFill(dark, selected),
-                border = glassBorder(dark, selected),
+    val highlight = rememberLiquidHighlight()
+    val shape = RoundedCornerShape(50)
+    Box(
+        Modifier
+            .liquidPressTransform(highlight, growDp = 4f)
+            .liquidElevation(shape, dark, elevation = if (selected) 6.dp else 3.dp)
+            .topBarGlassSurface(
+                dark = dark,
+                shape = shape,
+                tint = when {
+                    // 1.418：深色主题选中 20% 白提亮、未选 7% 白（不再与页底融成一片）
+                    selected -> Color.White.copy(alpha = if (dark) 0.20f else 0.96f)
+                    dark -> Color.White.copy(alpha = 0.07f)
+                    else -> Color.Black.copy(alpha = 0.05f)
+                },
+                blurDp = 10f,
+                lensDp = 12f,
+            )
+            .clip(shape)
+            .border(
+                0.75.dp,
+                if (selected) Color.Transparent else topBarGlassBorder(dark),
+                shape,
+            )
+            .clickable(
+                interactionSource = null,
+                indication = null,
+                role = Role.Button,
                 onClick = onClick,
             )
+            .then(highlight.modifier)
+            .then(highlight.gestureModifier)
             .padding(horizontal = 12.dp, vertical = 6.dp),
-    )
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
 }
 
 /** \u4e3b\u9898\u5e16\u884c\uff1a\u6807\u9898 + \u7248\u5757/\u65f6\u95f4 + \u56de\u590d/\u63a8\u8350\uff08\u771f\u5b9e\u6570\uff0c\u4e0d\u5c01\u9876\uff09 */

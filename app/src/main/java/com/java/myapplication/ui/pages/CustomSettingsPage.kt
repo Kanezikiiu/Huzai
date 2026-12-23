@@ -18,8 +18,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -138,26 +136,26 @@ internal fun CustomSettingsPage(onClose: () -> Unit) {
                         .background(MaterialTheme.colorScheme.surface),
                 ) {
                     CustomSettingRow(
-                        icon = HupuIcons.Tune,
+                        icon = HupuIcons.HmHome,
                         title = "首页频道自定义",
                         subtitle = "自定义首页顶部横滑条",
                         onClick = { if (!anyChildOpen) topicPickerEpoch++ },
                     )
                     CustomSettingRow(
-                        icon = HupuIcons.RankingList,
+                        icon = HupuIcons.HmGrid,
                         title = "专区频道自定义",
                         subtitle = "自定义专区页横滑条类别",
                         onClick = { if (!anyChildOpen) zonePickerEpoch++ },
                     )
                     CustomSettingRow(
-                        icon = HupuIcons.StarRate,
+                        icon = HupuIcons.HmStar,
                         title = "评分频道自定义",
                         subtitle = "自定义评分页横滑条项目",
                         onClick = { if (!anyChildOpen) scorePickerEpoch++ },
                     )
                     // 1.380: 热帖来源版块（指定首页「热帖」只聚合哪些池子版块；未自定义=全部）
                     CustomSettingRow(
-                        icon = HupuIcons.Globe,
+                        icon = HupuIcons.HmPuzzle,
                         title = "热帖来源版块",
                         subtitle = "首页热帖只聚合勾选的版块",
                         onClick = { if (!anyChildOpen) hotBoardsPickerEpoch++ },
@@ -222,7 +220,7 @@ private fun CustomSettingRow(
             Text(subtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Icon(
-            Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            HupuIcons.HmChevronRight,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )

@@ -71,6 +71,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import com.java.myapplication.data.HupuCategory
 import com.java.myapplication.ui.components.ChipAutoCenterRow
+import com.java.myapplication.ui.components.LiquidSearchField
 import com.java.myapplication.ui.components.ChipSlot
 import com.java.myapplication.ui.components.rememberChipAutoCenter
 import com.java.myapplication.ui.components.Chip
@@ -622,54 +623,13 @@ private fun HomeChannelStep(topInset: Dp) {
             loading -> LoadingCard("正在获取频道…")
             failed -> HintCard("暂时拿不到频道列表，可稍后在「我的 → 首页频道自定义」里设置")
             else -> {
-                // 搜索框
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(MaterialTheme.colorScheme.surface)
-                        .padding(horizontal = 12.dp, vertical = 11.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        Icons.Rounded.Search,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Box(Modifier.weight(1f)) {
-                        if (query.isEmpty()) {
-                            Text(
-                                "搜索频道",
-                                fontSize = 14.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        BasicTextField(
-                            value = query,
-                            onValueChange = { query = it },
-                            singleLine = true,
-                            textStyle = TextStyle(
-                                fontSize = 14.sp,
-                                color = MaterialTheme.colorScheme.onSurface,
-                            ),
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    if (query.isNotEmpty()) {
-                        Text(
-                            "清除",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { query = "" }
-                                .padding(horizontal = 6.dp, vertical = 3.dp),
-                        )
-                    }
-                }
+                // 搜索框（1.414：液态玻璃）
+                LiquidSearchField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = "搜索频道",
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 // 分类 tab（1.289：选中项自动居中，与首页话题条/专区同款弹簧）
                 val cateCenter = rememberChipAutoCenter()
                 val cateSelIdx = if (cateId == null) 0

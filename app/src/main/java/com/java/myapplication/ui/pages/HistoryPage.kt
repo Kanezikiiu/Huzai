@@ -28,6 +28,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Search
+import com.java.myapplication.ui.components.LiquidSearchField
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.java.myapplication.ui.glass.LiquidGlassDialog
@@ -279,27 +280,15 @@ fun HistoryPage(onClose: () -> Unit) {
                 },
             )
 
-            OutlinedTextField(
-                colors = huzaiFieldColors(container = false),
+            // 1.414：液态玻璃搜索框（沿用垃圾桶图标清空）
+            LiquidSearchField(
                 value = query,
                 onValueChange = { query = it },
+                placeholder = "搜索标题或版块",
+                clearIcon = Icons.Rounded.Delete,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
-                placeholder = { Text("搜索标题或版块", fontSize = 14.sp) },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-                trailingIcon = {
-                    if (query.isNotEmpty()) {
-                        IconButton(onClick = { query = "" }) {
-                            Icon(Icons.Rounded.Delete, contentDescription = "清空", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(22.dp),
-                textStyle = androidx.compose.material3.LocalTextStyle.current.copy(fontSize = 14.sp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
             )
             },
         ) { topInset ->

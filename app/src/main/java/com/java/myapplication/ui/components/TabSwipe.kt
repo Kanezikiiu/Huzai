@@ -1,8 +1,10 @@
 package com.java.myapplication.ui.components
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -72,6 +74,116 @@ class TabSwipeState {
 
 @Composable
 fun rememberTabSwipeState(): TabSwipeState = remember { TabSwipeState() }
+
+/** 1.404：层级滑动路由 —— 指定这次拖动交给哪一级的 [TabSwipeState] 以及松手切换时执行的动作。 */
+data class TabSwipeHandoff(
+    val state: TabSwipeState,
+    val onCommit: () -> Unit,
+)
+
+/**
+ * 1.404：**多层级统一的横向拖动手势**。
+ *
+ * 页面同时挂着多级 `TabSlideContent`（如：分组 → 对局 → 顶层 Tab）时，不再每层各挂一个
+ * `tabSwipeSwitch` 互相抢手势；改由外层这一份手势根据拖动方向调用 [resolve] 选出
+ * 「当前方向上还能继续走的最深层级」：
+ *  · 该层有相邻页 → 直接把拖动写入它的 [TabSwipeState]，该层内容跟手、相邻页实时预览；
+ *  · 该层已到尽头 → 不产生任何阻尼，继续向上找父级（分组到尽头 → 对局 → 顶层 Tab）；
+ *  · 所有层级都到尽头 → 本次拖动不产生位移（松手自然无操作）。
+ */
+@Composable
+fun Modifier.hierarchicalTabSwipeSwitch(
+    /** direction: +1 = 向左拖（下一个），-1 = 向右拖（上一个）；返回 null 表示该方向已无更高层可切 */
+    resolve: (direction: Int) -> TabSwipeHandoff?,
+): Modifier {
+    val currentResolve by rememberUpdatedState(resolve)
+    val threshold = with(LocalDensity.current) { 56.dp.toPx() }
+    return this.pointerInput(Unit) {
+        var total = 0f
+        var state: TabSwipeState? = null
+        var chosenDir = 0
+        var triedDir = 0
+        var onCommit: (() -> Unit)? = null
+        detectHorizontalDragGestures(
+            onDragStart = {
+                total = 0f
+                state = null
+                chosenDir = 0
+                triedDir = 0
+                onCommit = null
+            },
+            onDragEnd = {
+                val st = state
+                if (st != null) {
+                    val dir = when {
+                        total <= -threshold -> 1
+                        total >= threshold -> -1
+                        else -> 0
+                    }
+                    st.dragging = false
+                    if (dir != 0 && dir == chosenDir) {
+                        st.settleTarget = if (dir == 1) -1f else 1f
+                        val commit = onCommit
+                        st.pendingCommit = { commit?.invoke() }
+                    } else {
+                        st.settleTarget = 0f
+                        st.pendingCommit = null
+                    }
+                    st.releaseTick++
+                }
+                total = 0f
+                state = null
+                chosenDir = 0
+                triedDir = 0
+                onCommit = null
+            },
+            onDragCancel = {
+                val st = state
+                if (st != null) {
+                    st.dragging = false
+                    st.settleTarget = 0f
+                    st.pendingCommit = null
+                    st.releaseTick++
+                }
+                total = 0f
+                state = null
+                chosenDir = 0
+                triedDir = 0
+                onCommit = null
+            },
+        ) { _, dragAmount ->
+            total += dragAmount
+            if (state == null) {
+                val direction = when {
+                    total < 0f -> 1
+                    total > 0f -> -1
+                    else -> 0
+                }
+                if (direction != 0 && direction != triedDir) {
+                    triedDir = direction
+                    val handoff = currentResolve(direction)
+                    if (handoff != null) {
+                        chosenDir = direction
+                        onCommit = handoff.onCommit
+                        state = handoff.state.also { st ->
+                            st.dragging = true
+                            st.dragFraction = 0f
+                            st.settleTarget = 0f
+                            st.pendingCommit = null
+                            st.releaseTick++
+                        }
+                        // 若反向尝试过更高一层但失败，恢复成当前方向
+                        triedDir = direction
+                    }
+                }
+            }
+            val st = state
+            if (st != null && size.width > 0) {
+                st.dragFraction = (total / size.width).coerceIn(-1f, 1f)
+            }
+        }
+    }
+}
 
 /**
  * 1.186: 顶部 Tab 左右滑动切换。
@@ -177,6 +289,59 @@ internal fun tabSlideSettleDelayMs(fromIndex: Int, toIndex: Int): Long =
     if (tabSlideDirection(fromIndex, toIndex) == 0) TAB_FADE_MS.toLong() else TAB_SLIDE_MS.toLong()
 
 /**
+ * 1.393：分类面板（专区选择 / 自定义频道）左右滑动切换时的目标下标。
+ *
+ * 沿分类顺序移动一步，到头不循环；当前下标无效或越界时返回 null（不切换）。
+ * 独立成纯函数便于单测锁住边界行为。
+ */
+internal fun tabSwipeTargetIndex(current: Int, delta: Int, count: Int): Int? {
+    if (current !in 0 until count) return null
+    val next = current + delta
+    return if (next in 0 until count) next else null
+}
+
+/**
+ * 1.399：**层级内局部页面切换**（用于 NBA 数据 / 足球数据页）。
+ *
+ * 与整页的 [TabSlideContent] 不同：
+ *  · 放在可纵向滚动的普通 `Column` 里，高度随内容自适应（不要求整屏高度）；
+ *  · 只对传入的这一层内容做左右滑入滑出，上层 Tab 条留在动画容器之外保持不动；
+ *  · 不接收任何手势状态，纯点击触发 —— 表格自身仍可左右滑动查看列；
+ *  · 高度瞬间切到新内容（不播高度弹跳），避免表格行数变化时整页上下抖动。
+ */
+@Composable
+fun <T> TabSlideSection(
+    targetState: T,
+    tabIndex: (T) -> Int,
+    modifier: Modifier = Modifier,
+    content: @Composable (T) -> Unit,
+) {
+    AnimatedContent(
+        targetState = targetState,
+        modifier = modifier,
+        transitionSpec = {
+            val dir = tabSlideDirection(tabIndex(initialState), tabIndex(targetState))
+            val base = when (dir) {
+                1 -> (slideInHorizontally(tween(TAB_SLIDE_MS)) { it } + fadeIn(tween(TAB_SLIDE_MS)))
+                    .togetherWith(
+                        slideOutHorizontally(tween(TAB_SLIDE_MS)) { -it } + fadeOut(tween(TAB_SLIDE_MS))
+                    )
+                -1 -> (slideInHorizontally(tween(TAB_SLIDE_MS)) { -it } + fadeIn(tween(TAB_SLIDE_MS)))
+                    .togetherWith(
+                        slideOutHorizontally(tween(TAB_SLIDE_MS)) { it } + fadeOut(tween(TAB_SLIDE_MS))
+                    )
+                else -> fadeIn(tween(TAB_FADE_MS)).togetherWith(fadeOut(tween(TAB_FADE_MS)))
+            }
+            base using SizeTransform(
+                clip = false,
+                sizeAnimationSpec = { _, _ -> snap() },
+            )
+        },
+        label = "tabSlideSection",
+    ) { state -> content(state) }
+}
+
+/**
  * 多 Tab 页面（首页频道、专区大类、评分频道……）切换时给内容区做的「页面左移右移」过场。
  *
  * 之前 tab 选中值一变，`when(selected)` 同一帧直接换成新内容 —— 没有位移动画，观感是「瞬切」。
@@ -223,11 +388,15 @@ fun <T> TabSlideContent(
         else -> false
     }
     val shownDrag = if (overEdge) drag * 0.2f else drag
-    val neighbor: T? = if (idx < 0) null else when {
-        drag < 0f -> pageStates?.getOrNull(idx + 1)
-        drag > 0f -> pageStates?.getOrNull(idx - 1)
-        else -> null
+    // 1.403：不能用「neighbor == null」判断有没有相邻页 —— targetState 本身可空时（如顶层 Tab 的
+    // 「评分」用 null 表示），可空状态会被误当成没有相邻页 → 拖动时预览空白。改为按下标判断。
+    val pages = pageStates
+    val neighborIndex = if (pages == null || idx !in pages.indices) -1 else when {
+        drag < 0f -> idx + 1
+        drag > 0f -> idx - 1
+        else -> -1
     }
+    val hasNeighbor = neighborIndex in (pages?.indices ?: IntRange.EMPTY)
     // 1.372: 预加载机制 —— 当前 Tab 落定后，后台预取左右相邻两个 Tab（不是拖动时才加载）。
     // 1.370 的「拖动时邻页一露头就加载」会在拖拽过程中突然来网络/状态更新 → 掉帧，已撤掉。
     // · 只在「本大页面是当前底部 Tab」时才预取（LocalTabActive）；四个大页面常驻组合，避免白干活
@@ -251,7 +420,23 @@ fun <T> TabSlideContent(
         val target = st.settleTarget
         val canGo = target != 0f && pageStates != null &&
             (if (target < 0f) idx < pageStates.lastIndex else idx > 0)
-        if (target != 0f && (pageStates == null || canGo)) {
+        val atEdge = target != 0f && pageStates != null && !canGo
+        if (atEdge) {
+            // 1.403：内层 Tab 已到第 1 / 最后一页 —— 自身回弹归位，同时把这次滑动交给上一级 Tab；
+            // 上一级若也在尽头（回调为空操作），就只表现为普通的回弹。
+            val commit = st.pendingCommit
+            st.pendingCommit = null
+            st.settleTarget = 0f
+            commit?.invoke()
+            animate(
+                initialValue = st.dragFraction,
+                targetValue = 0f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMediumLow,
+                ),
+            ) { v, _ -> st.dragFraction = v }
+        } else if (target != 0f && (pageStates == null || canGo)) {
             animate(
                 initialValue = st.dragFraction,
                 targetValue = target,
@@ -316,7 +501,8 @@ fun <T> TabSlideContent(
     }
 
     Box(modifier.fillMaxSize()) {
-        if (neighbor != null) {
+        if (hasNeighbor && pages != null) {
+            val neighbor = pages[neighborIndex]
             Box(
                 Modifier.fillMaxSize().graphicsLayer {
                     // 往左拖：后一页从右边进来（左缘 = 屏宽 + 当前页的位移）

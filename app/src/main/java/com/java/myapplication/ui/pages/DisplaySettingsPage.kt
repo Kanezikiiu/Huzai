@@ -77,7 +77,12 @@ import com.java.myapplication.data.HupuPrefs
 import com.java.myapplication.data.HupuRefresh
 import com.java.myapplication.ui.components.Chip
 import com.java.myapplication.ui.components.CenteredTopBar
+import com.java.myapplication.ui.components.HelpDialog
+import com.java.myapplication.ui.components.HelpIconButton
+import com.java.myapplication.ui.components.HelpSection
 import com.java.myapplication.ui.glass.FrostedHeaderLayout
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.java.myapplication.ui.glass.GlassSwitch
 import com.java.myapplication.ui.components.LiquidBackButton
 import com.java.myapplication.ui.components.SecondaryPage
@@ -116,6 +121,7 @@ fun DisplaySettingsPage(onClose: () -> Unit) {
         onDispose { if (pageEntered) { pageEntered = false; SecondaryPage.exit() } }
     }
     var closing by remember { mutableStateOf(false) }
+    var helpOpen by remember { mutableStateOf(false) }
     LaunchedEffect(closing) {
         if (closing) {
             if (pageEntered) { pageEntered = false; SecondaryPage.exit() }
@@ -124,6 +130,11 @@ fun DisplaySettingsPage(onClose: () -> Unit) {
         }
     }
     PredictiveBackHandler { events ->
+        if (helpOpen && !closing) {
+            events.collect { }
+            helpOpen = false
+            return@PredictiveBackHandler
+        }
         if (closing) {
             events.collect { }
             return@PredictiveBackHandler
@@ -145,6 +156,12 @@ fun DisplaySettingsPage(onClose: () -> Unit) {
     // ---------- 二级 Tab：0 = 外观，1 = 阅读字号，2 = 屏幕刷新率 ----------
     var tab by remember { mutableIntStateOf(0) }
     val displayTabSwipeState = rememberTabSwipeState()
+    // 1.388：帮助弹窗采样层（记录本页内容像素；弹窗为其后续兄弟节点）
+    val dialogBg = MaterialTheme.colorScheme.background
+    val backdrop = rememberLayerBackdrop {
+        drawRect(dialogBg)
+        drawContent()
+    }
 
     Box(
         Modifier
@@ -162,6 +179,7 @@ fun DisplaySettingsPage(onClose: () -> Unit) {
             CenteredTopBar(
                 title = "显示与阅读",
                 onBack = { closing = true },
+                actions = { HelpIconButton { helpOpen = true } },
             )
             // 二级 Tab 条（复用三大页顶部横滑条同款玻璃胶囊 Chip）
             Row(
@@ -170,14 +188,14 @@ fun DisplaySettingsPage(onClose: () -> Unit) {
                     .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Chip(text = "外观", selected = tab == 0, onClick = { tab = 0 })
-                Chip(text = "阅读字号", selected = tab == 1, onClick = { tab = 1 })
-                Chip(text = "屏幕刷新率", selected = tab == 2, onClick = { tab = 2 })
+                Chip(text = "外观", selected = tab == 0, glass = true, onClick = { tab = 0 })
+                Chip(text = "阅读字号", selected = tab == 1, glass = true, onClick = { tab = 1 })
+                Chip(text = "屏幕刷新率", selected = tab == 2, glass = true, onClick = { tab = 2 })
                 // 1.224n：「音视频」tab 已移除（里面的「视频兼容模式」随播放崩溃修复一并撤销）
             }
             },
         ) { topInset ->
-        Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
             // 内容区：左右滑动切换 Tab（与三大页同款 tabSwipeSwitch）
             Box(
                 Modifier
@@ -239,6 +257,41 @@ fun DisplaySettingsPage(onClose: () -> Unit) {
                 }
             }
         }
+        }
+        if (helpOpen) {
+            HelpDialog(
+                backdrop = backdrop,
+                title = "说明",
+                sections = when (tab) {
+                    0 -> listOf(
+                        HelpSection(
+                            heading = "顶栏渐进模糊",
+                            body = "开启后顶栏浮在内容之上，条目滚到栏下会逐渐模糊淡出；手机性能较弱时建议关闭。",
+                        ),
+                        HelpSection(
+                            heading = "搜索按钮位置",
+                            body = "选择「底栏左侧」或「底栏右侧」后，搜索会作为独立圆钮放在底部 Tab 胶囊的左侧或右侧；选择「顶栏」则显示在首页顶栏。",
+                        ),
+                        HelpSection(
+                            heading = "滚动时自动隐藏底栏",
+                            body = "向上滚动（往下看）时收起底栏，向下滚动时重新出现。",
+                        ),
+                    )
+                    1 -> listOf(
+                        HelpSection(
+                            heading = "阅读字号",
+                            body = "拖动下方滑块实时预览，松手后自动保存，仅应用于帖子详情页。",
+                        ),
+                    )
+                    else -> listOf(
+                        HelpSection(
+                            heading = "屏幕刷新率",
+                            body = "档位来自设备真实支持的显示模式，选择后即时生效。「自动」跟随系统调度（LTPO 动态刷新率），更省电。",
+                        ),
+                    )
+                },
+                onDismiss = { helpOpen = false },
+            )
         }
     }
 }
@@ -372,12 +425,6 @@ private fun AppearanceSection() {
                         fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        "顶栏浮在内容之上，条目滚到栏下会逐渐模糊淡出。手机性能较弱时建议关闭",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
                 Spacer(Modifier.width(12.dp))
                 GlassSwitch(
@@ -404,12 +451,6 @@ private fun AppearanceSection() {
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface,
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    "选择「底栏」后，搜索会作为独立圆钮放在底部 Tab 胶囊的左侧或右侧",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.height(10.dp))
                 // 1.338：改用**二级 tab 控件**（与首页/专区的排序条同款 iOS 分段胶囊），
@@ -459,12 +500,6 @@ private fun AppearanceSection() {
                         fontSize = 15.sp,
                         fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        "向上滚动（往下看）时收起底栏，向下滚动时重新出现",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
                 Spacer(Modifier.width(12.dp))
@@ -592,7 +627,7 @@ private fun TextSizeSection() {
                 )
             }
             Text(
-                "这是正文示例文字。拖动下方滑块实时预览，松手后自动保存，仅应用于帖子详情页。",
+                "这是正文示例文字。",
                 fontSize = (15 * scale).sp,
                 lineHeight = (24 * scale).sp,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -687,13 +722,6 @@ private fun RefreshRateSection() {
     }
 
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(
-            "档位来自设备真实支持的显示模式，选择后即时生效。「自动」跟随系统调度（LTPO 动态刷新率），更省电。",
-            fontSize = 12.sp,
-            lineHeight = 18.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 4.dp),
-        )
         Column(
             Modifier
                 .fillMaxWidth()

@@ -646,7 +646,7 @@ private fun FeedContent(
                 pickTopicSortKey(barTabs, HupuPrefs.loadDefaultTopicSortTitle())
                     ?: barTabs.firstOrNull()?.url.orEmpty()
             }
-            SortBar(barTabs, barSel) { url ->
+            SortBar(barTabs, barSel, glass = true) { url ->
                 // 借用期忽略点击：借用 tab 的 url 属于上一个话题，用了会请求错页面
                 if (barRealTabs != null) selectedSort = url
             }
@@ -778,21 +778,29 @@ private fun TopicBar(
             // 可视窗口与下方条目对齐（左右 16dp），越线滚动内容被裁剪覆盖
             // 1.197：裁剪边界退到 8dp，给首个/末个 chip 的浮起阴影留空间（内容仍从 16dp 起）
             .chipBarClip()
-            .padding(bottom = 9.dp),
+            // 1.409：总留白仍为 9dp（栏位总高不变），其中上下各 4dp 给到每个 chip 自身
+            // （见下方 item 的 padding）—— 这样 chip 按下「长大 / 位移」时不会贴着
+            // LazyRow 视口裁剪边界，形变才能完整显示，而不是只剩高亮。
+            .padding(bottom = 1.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         // 「热帖」chip：默认流（/all-gambia 全站热帖榜）——1.192 起可被设置页隐藏
         if (showHot) {
             item(key = "hot-chip") {
-                Chip(text = "热帖", selected = selected == "hot") { onSelect("hot") }
+                Box(Modifier.padding(vertical = 4.dp)) {
+                    Chip(text = "热帖", selected = selected == "hot", glass = true) { onSelect("hot") }
+                }
             }
         }
         items(topics, key = { it.topicId + it.url }) { t ->
-            Chip(
-                text = t.name,
-                logoUrl = normalizeCover(t.logo),
-                selected = selected == t.url,
-            ) { onSelect(t.url) }
+            Box(Modifier.padding(vertical = 4.dp)) {
+                Chip(
+                    text = t.name,
+                    logoUrl = normalizeCover(t.logo),
+                    selected = selected == t.url,
+                    glass = true,
+                ) { onSelect(t.url) }
+            }
         }
     }
 }

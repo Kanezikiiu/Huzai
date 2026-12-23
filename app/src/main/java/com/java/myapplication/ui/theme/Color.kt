@@ -137,6 +137,14 @@ val AccentPalettes: List<AccentPalette> = listOf(
         darkPrimary = Color(0xFF80D4DC), darkOnPrimary = Color(0xFF00363B),
         darkPrimaryContainer = Color(0xFF004F55), darkOnPrimaryContainer = Color(0xFF9CF1F8),
     ),
+    AccentPalette(
+        id = "gray", label = "灰",
+        swatch = Color(0xFF6B7078),
+        lightPrimary = Color(0xFF5B5F66), lightOnPrimary = Color(0xFFFFFFFF),
+        lightPrimaryContainer = Color(0xFFE0E2E7), lightOnPrimaryContainer = Color(0xFF1B1D21),
+        darkPrimary = Color(0xFFC4C6CE), darkOnPrimary = Color(0xFF2D3036),
+        darkPrimaryContainer = Color(0xFF44474E), darkOnPrimaryContainer = Color(0xFFE0E2E7),
+    ),
 )
 
 /** 按 id 取调色板；未知 id 回落第一套（蓝），保证永不崩。 */

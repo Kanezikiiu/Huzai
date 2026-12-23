@@ -1,11 +1,6 @@
 package com.java.myapplication.ui.pages
 
-import com.java.myapplication.ui.theme.isAppDarkTheme
-import com.java.myapplication.ui.glass.liquidElevation
-import com.java.myapplication.ui.glass.buttonFill
-import com.java.myapplication.ui.glass.buttonBorder
 import com.java.myapplication.ui.glass.GlassSwitch
-import androidx.compose.foundation.border
 import com.java.myapplication.ui.components.pressScale
 import com.java.myapplication.ui.components.rememberInstantPressScale
 import com.java.myapplication.ui.components.FixedChannelRow
@@ -48,6 +43,7 @@ import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.java.myapplication.ui.glass.LiquidGlassButton
 import com.java.myapplication.ui.glass.LiquidGlassCard
+import com.java.myapplication.ui.glass.LiquidGlassCapsule
 import com.java.myapplication.ui.glass.LiquidGlassDialog
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -95,6 +91,9 @@ import com.java.myapplication.ui.components.HuzaiToast
 
 /** 1.175 开源仓库地址（关于页「开发人员」与「开源仓库」快捷入口跳转目标）。 */
 private const val HUPU_REPO = "https://github.com/Kanezikiiu/Huzai"
+/** 1.384 关于页「Telegram」条目跳转地址。 */
+private const val HUPU_TELEGRAM = "https://t.me/Huzaiiiii"
+private const val HUPU_TELEGRAM_LABEL = "t.me/Huzaiiiii"
 
 private enum class AboutSub(val title: String) {
     PRIVACY("用户隐私与协议"),
@@ -347,15 +346,18 @@ fun AboutPage(onClose: () -> Unit) {
                         .background(MaterialTheme.colorScheme.surface),
                 ) {
                     // 开发人员：点击跳转开源仓库（1.175）
-                    AboutRow("开发人员") { openUrl(HUPU_REPO) }
+                    AboutRow(HupuIcons.AboutDeveloper, "开发人员") { openUrl(HUPU_REPO) }
                     AboutDivider()
-                    AboutRow("用户隐私与协议") { sub = AboutSub.PRIVACY }
+                    AboutRow(HupuIcons.AboutPrivacy, "用户隐私与协议") { sub = AboutSub.PRIVACY }
                     AboutDivider()
-                    AboutRow("开源许可") { sub = AboutSub.LICENSE }
+                    AboutRow(HupuIcons.AboutLicense, "开源许可") { sub = AboutSub.LICENSE }
                     AboutDivider()
-                    AboutRow("免责声明") { sub = AboutSub.DISCLAIMER }
+                    AboutRow(HupuIcons.AboutDisclaimer, "免责声明") { sub = AboutSub.DISCLAIMER }
                     AboutDivider()
-                    AboutRow("崩溃日志") { sub = AboutSub.CRASH }
+                    // 1.384：Telegram 频道（标题下方显示链接，点击外部打开）
+                    AboutRow(HupuIcons.AboutTelegram, "Telegram", subtitle = HUPU_TELEGRAM_LABEL) { openUrl(HUPU_TELEGRAM) }
+                    AboutDivider()
+                    AboutRow(HupuIcons.AboutCrashLog, "崩溃日志") { sub = AboutSub.CRASH }
                 }
                 Spacer(Modifier.height(28.dp))
             }
@@ -487,16 +489,42 @@ private fun CircleIconButton(
 }
 
 @Composable
-private fun AboutRow(title: String, onClick: () -> Unit) {
-    Text(
-        title,
-        fontSize = 16.sp,
-        color = MaterialTheme.colorScheme.onSurface,
-        modifier = Modifier
+private fun AboutRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String? = null,
+    onClick: () -> Unit,
+) {
+    Row(
+        Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 16.dp),
-    )
+            .padding(horizontal = 16.dp, vertical = if (subtitle == null) 16.dp else 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(22.dp),
+        )
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                title,
+                fontSize = 16.sp,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            if (subtitle != null) {
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    subtitle,
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -585,20 +613,11 @@ private fun AboutSubPage(
                 title = kind.title,
                 onBack = { closing = true },
                 // 1.224n：崩溃日志页的「保存 / 清除」—— **与帖子详情右上角的「编辑 / 删除」同款控件与形式**：
-                // 两个裸图标按钮合在一个玻璃胶囊里（liquidElevation + buttonFill + buttonBorder，
-                // 圆角 22dp、内垫 2dp），而不是各自独立的裸按钮。
+                // 两个裸图标按钮合在一个玻璃胶囊里。
+                // 1.393：统一升级为液态玻璃胶囊（高光层 + 立体玻璃面）
                 actions = if (kind == AboutSub.CRASH) {
                     {
-                        val dark = isAppDarkTheme()
-                        Row(
-                            Modifier
-                                .liquidElevation(RoundedCornerShape(22.dp), dark)
-                                .clip(RoundedCornerShape(22.dp))
-                                .background(buttonFill(dark))
-                                .border(0.6.dp, buttonBorder(dark), RoundedCornerShape(22.dp))
-                                .padding(2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
+                        LiquidGlassCapsule {
                             AboutTopAction(HupuIcons.Download, "保存日志") { onSaveLog() }
                             AboutTopAction(Icons.Rounded.Delete, "清除日志") {
                                 // 1.224n：先弹确认弹窗（与「退出登录」同款），确认后才真正清除

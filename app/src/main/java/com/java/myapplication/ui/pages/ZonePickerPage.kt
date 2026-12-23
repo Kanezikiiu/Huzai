@@ -71,6 +71,9 @@ import com.java.myapplication.ui.components.chipBarClip
 import com.java.myapplication.ui.components.normalizeCover
 import com.java.myapplication.ui.components.tapGuard
 import com.java.myapplication.ui.glass.LiquidGlassDialog
+import com.java.myapplication.ui.glass.liquidElevation
+import com.java.myapplication.ui.glass.topBarGlassBorder
+import com.java.myapplication.ui.glass.topBarGlassSurface
 import com.java.myapplication.ui.theme.isAppDarkTheme
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -400,7 +403,8 @@ private fun ZoneSelectedBar(
         modifier = Modifier
             .fillMaxWidth()
             .chipBarClip()
-            .padding(vertical = 8.dp)
+            // 1.415：总留白仍为 16dp，其中 10dp 分给每个玻璃 Tab 自身（上下各 5dp）
+            .padding(vertical = 3.dp)
             .pointerInput(Unit) {
                 detectDragGesturesAfterLongPress(
                     onDragStart = { off ->
@@ -436,46 +440,54 @@ private fun ZoneSelectedBar(
     ) {
         itemsIndexed(selected, key = { _, c -> c.cateId }) { index, c ->
             val dragging = index == draggingIndex
-            Row(
+            val shape = RoundedCornerShape(999.dp)
+            // 1.415：玻璃 Tab 材质（与首页 / 专区一级频道条同源）
+            Box(
                 Modifier
                     .zIndex(if (dragging) 1f else 0f)
                     .graphicsLayer { translationX = if (dragging) dragOffset else 0f }
                     .animateItem()
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(
-                        if (dragging) MaterialTheme.colorScheme.primaryContainer
-                        else if (dark) Color.White.copy(0.075f) else Color.Black.copy(0.045f)
-                    )
-                    .border(
-                        0.6.dp,
-                        if (dark) Color.White.copy(0.06f) else Color.Black.copy(0.03f),
-                        RoundedCornerShape(999.dp),
-                    )
-                    .clickable(enabled = removable) { onRemove(c) }
-                    .padding(start = 10.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .padding(vertical = 5.dp),
             ) {
-                AsyncImage(
-                    model = normalizeCover(c.logo),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(24.dp).clip(CircleShape),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    c.name,
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                )
-                Spacer(Modifier.width(2.dp))
-                Icon(
-                    Icons.Rounded.Close,
-                    contentDescription = "移除",
-                    modifier = Modifier.size(16.dp),
-                    tint = if (removable) MaterialTheme.colorScheme.onSurfaceVariant
-                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
-                )
+                Row(
+                    Modifier
+                        .liquidElevation(shape, dark, elevation = if (dragging) 10.dp else 5.dp)
+                        .topBarGlassSurface(
+                            dark = dark,
+                            shape = shape,
+                            tint = Color.White.copy(alpha = if (dark) 0.20f else 0.96f),
+                            blurDp = 10f,
+                            lensDp = 12f,
+                        )
+                        .clip(shape)
+                        .border(0.75.dp, topBarGlassBorder(dark), shape)
+                        .clickable(enabled = removable) { onRemove(c) }
+                        .padding(start = 10.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AsyncImage(
+                        model = normalizeCover(c.logo),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(24.dp).clip(CircleShape),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        c.name,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                    )
+                    Spacer(Modifier.width(2.dp))
+                    Icon(
+                        Icons.Rounded.Close,
+                        contentDescription = "移除",
+                        modifier = Modifier.size(16.dp),
+                        tint = if (removable) MaterialTheme.colorScheme.onSurfaceVariant
+                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
+                    )
+                }
             }
         }
     }

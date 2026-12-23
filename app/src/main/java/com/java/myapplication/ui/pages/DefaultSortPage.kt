@@ -53,6 +53,9 @@ import com.java.myapplication.data.SCORE_SORT_OPTIONS
 import com.java.myapplication.data.SYNC_START_TAB_NAMES
 import com.java.myapplication.data.TOPIC_SORT_TITLE_OPTIONS
 import com.java.myapplication.ui.components.CenteredTopBar
+import com.java.myapplication.ui.components.HelpDialog
+import com.java.myapplication.ui.components.HelpIconButton
+import com.java.myapplication.ui.components.HelpSection
 import com.java.myapplication.ui.components.HuzaiToast
 import com.java.myapplication.ui.components.SecondaryPage
 import com.java.myapplication.ui.components.tapGuard
@@ -83,6 +86,7 @@ internal fun DefaultSortPage(onClose: () -> Unit) {
         onDispose { if (pageEntered) { pageEntered = false; SecondaryPage.exit() } }
     }
     var closing by remember { mutableStateOf(false) }
+    var helpOpen by remember { mutableStateOf(false) }
     LaunchedEffect(closing) {
         if (closing) {
             if (pageEntered) { pageEntered = false; SecondaryPage.exit() }
@@ -91,6 +95,11 @@ internal fun DefaultSortPage(onClose: () -> Unit) {
         }
     }
     PredictiveBackHandler { events ->
+        if (helpOpen && !closing) {
+            events.collect { }
+            helpOpen = false
+            return@PredictiveBackHandler
+        }
         if (closing) {
             events.collect { }
             return@PredictiveBackHandler
@@ -135,7 +144,11 @@ internal fun DefaultSortPage(onClose: () -> Unit) {
                 .tapGuard()
                 .layerBackdrop(backdrop),
         ) {
-            CenteredTopBar(title = "默认事项", onBack = { closing = true })
+            CenteredTopBar(
+                title = "默认事项",
+                onBack = { closing = true },
+                actions = { HelpIconButton { helpOpen = true } },
+            )
             Column(
                 Modifier
                     .fillMaxSize()
@@ -143,12 +156,6 @@ internal fun DefaultSortPage(onClose: () -> Unit) {
                     .padding(horizontal = 16.dp)
                     .padding(top = 4.dp, bottom = 120.dp),
             ) {
-                Text(
-                    "三项排序默认值在下次打开对应页面时生效；页面内仍可随时手动切换，手动选择不会改动这里的默认值。",
-                    fontSize = 12.sp,
-                    lineHeight = 18.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
                 Spacer(Modifier.height(14.dp))
 
                 Column(
@@ -216,15 +223,25 @@ internal fun DefaultSortPage(onClose: () -> Unit) {
                         )
                     }
                 }
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    "说明：「最热」是本地按点亮数排序，只作用于已加载的回复，翻页新加载的回复不会重新插入排序；" +
-                        "「专区默认排序」按排序名匹配，若当前专区没有该排序则自动沿用服务器默认。",
-                    fontSize = 11.sp,
-                    lineHeight = 16.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
+        }
+
+        if (helpOpen) {
+            HelpDialog(
+                backdrop = backdrop,
+                title = "说明",
+                sections = listOf(
+                    HelpSection(
+                        heading = "默认值何时生效",
+                        body = "三项排序默认值在下次打开对应页面时生效；页面内仍可随时手动切换，手动选择不会改动这里的默认值。",
+                    ),
+                    HelpSection(
+                        heading = "排序规则",
+                        body = "「最热」是本地按点亮数排序，只作用于已加载的回复，翻页新加载的回复不会重新插入排序；「专区默认排序」按排序名匹配，若当前专区没有该排序则自动沿用服务器默认。",
+                    ),
+                ),
+                onDismiss = { helpOpen = false },
+            )
         }
 
         if (picking != 0) {

@@ -76,6 +76,10 @@ import com.java.myapplication.data.HupuPrefs
 import com.java.myapplication.data.HupuRepository
 import com.java.myapplication.data.HupuTopicInfo
 import com.java.myapplication.ui.components.Chip
+import com.java.myapplication.ui.components.LiquidSearchField
+import com.java.myapplication.ui.glass.liquidElevation
+import com.java.myapplication.ui.glass.topBarGlassBorder
+import com.java.myapplication.ui.glass.topBarGlassSurface
 import com.java.myapplication.ui.components.FixedChannelRow
 import com.java.myapplication.ui.components.ErrorRetry
 import com.java.myapplication.ui.components.SecondaryPage
@@ -85,6 +89,10 @@ import kotlinx.coroutines.delay
 import com.java.myapplication.ui.components.CenteredTopBar
 import com.java.myapplication.ui.components.LiquidBackButton
 import com.java.myapplication.ui.components.LiquidIconButton
+import com.java.myapplication.ui.components.TabSlideContent
+import com.java.myapplication.ui.components.rememberTabSwipeState
+import com.java.myapplication.ui.components.tabSwipeSwitch
+import com.java.myapplication.ui.components.tabSwipeTargetIndex
 import com.java.myapplication.ui.glass.liquidElevation
 import com.java.myapplication.ui.components.chipBarClip
 
@@ -233,11 +241,24 @@ fun TopicPickerPage(onClose: () -> Unit) {
 
     // 版块全集 + 过滤（搜索优先于大类过滤）
     val allTopics = remember(categories) { categories.flatMap { it.topics }.distinctBy { it.url } }
-    val filtered = remember(allTopics, query, selectedCate, categories) {
-        val base = if (selectedCate == null) allTopics
-        else categories.firstOrNull { it.cateId == selectedCate }?.topics ?: allTopics
-        if (query.isBlank()) base.distinctBy { it.url }
-        else allTopics.filter { it.name.contains(query.trim(), ignoreCase = true) }.distinctBy { it.url }
+    // 1.393：分类 Tab 序列（「全部」+ 各大类）与左右滑动切换（与三大页同款）
+    val cateTabs: List<String?> = remember(categories) {
+        listOf<String?>(null) + categories.map { it.cateId }
+    }
+    val cateSwipeState = rememberTabSwipeState()
+    fun swipeCate(delta: Int) {
+        // 搜索态下列表跨全部分类，不受大类过滤 → 不启用横滑切换
+        if (query.isNotBlank()) return
+        val cur = cateTabs.indexOf(selectedCate).let { if (it < 0) 0 else it }
+        val next = tabSwipeTargetIndex(cur, delta, cateTabs.size) ?: return
+        selectedCate = cateTabs[next]
+    }
+    fun topicsForCate(cate: String?): List<HupuTopicInfo> {
+        val base = if (cate == null) allTopics
+        else categories.firstOrNull { it.cateId == cate }?.topics ?: allTopics
+        val kw = query.trim()
+        return if (kw.isEmpty()) base.distinctBy { it.url }
+        else allTopics.filter { it.name.contains(kw, ignoreCase = true) }.distinctBy { it.url }
     }
 
     // 上限提示闪现
@@ -316,28 +337,14 @@ fun TopicPickerPage(onClose: () -> Unit) {
                         modifier = Modifier.padding(horizontal = 20.dp),
                     )
 
-                    // 搜索
-                    OutlinedTextField(
-                        colors = huzaiFieldColors(container = false),
+                    // 搜索（1.414：液态玻璃搜索框）
+                    LiquidSearchField(
                         value = query,
                         onValueChange = { query = it },
+                        placeholder = "搜索版块",
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp)
-                            .clip(RoundedCornerShape(22.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)),
-                        placeholder = { Text("搜索版块", fontSize = 14.sp) },
-                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-                        trailingIcon = {
-                            if (query.isNotEmpty()) {
-                                IconButton(onClick = { query = "" }) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "清空", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(22.dp),
-                        textStyle = LocalTextStyle.current.copy(fontSize = 14.sp),
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
                     )
 
                     // 大类过滤（1.192c: 补「选中项居中」便捷特性，与主页话题条一致）
@@ -353,18 +360,22 @@ fun TopicPickerPage(onClose: () -> Unit) {
                         modifier = Modifier
                             .fillMaxWidth()
                             // 1.197：裁剪边界退到 8dp，给首个/末个 chip 的浮起阴影留空间（内容仍从 16dp 起）
-                            .chipBarClip()
-                            .padding(bottom = 8.dp),
+                            .chipBarClip(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         item(key = "cate-all") {
-                            Chip(text = "全部", selected = selectedCate == null) { selectedCate = null }
+                            Box(Modifier.padding(vertical = 4.dp)) {
+                                Chip(text = "全部", selected = selectedCate == null, glass = true) { selectedCate = null }
+                            }
                         }
                         items(categories, key = { it.cateId }) { c ->
-                            Chip(
-                                text = c.name,
-                                selected = selectedCate == c.cateId,
-                            ) { selectedCate = if (selectedCate == c.cateId) null else c.cateId }
+                            Box(Modifier.padding(vertical = 4.dp)) {
+                                Chip(
+                                    text = c.name,
+                                    selected = selectedCate == c.cateId,
+                                    glass = true,
+                                ) { selectedCate = if (selectedCate == c.cateId) null else c.cateId }
+                            }
                         }
                     }
 
@@ -379,21 +390,45 @@ fun TopicPickerPage(onClose: () -> Unit) {
                     }
 
                     // 版块勾选列表
-                    LazyColumn(
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 140.dp),
-                        // 1.192: 条目之间留出间距——否则两个相邻选中项的圆角高亮块会贴在一起、
-                        // 视觉上连成一片
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.fillMaxSize(),
+                    // 1.393：左右跟手滑动切换大类（全部 ↔ 各大类），与 TabSlideContent 同款过场；
+                    // 搜索时列表跨全部分类，自动停用横滑
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .then(
+                                if (query.isBlank()) Modifier.tabSwipeSwitch(
+                                    onPrevious = { swipeCate(-1) },
+                                    onNext = { swipeCate(1) },
+                                    state = cateSwipeState,
+                                ) else Modifier
+                            ),
                     ) {
-                        items(filtered, key = { it.url }) { t ->
-                            val isSelected = selected.any { it.url == t.url }
-                            TopicPickRow(
-                                topic = t,
-                                isSelected = isSelected,
-                                locked = onlyOneLeft && isSelected,
-                                onToggle = { toggle(t) },
-                            )
+                        TabSlideContent(
+                            targetState = selectedCate,
+                            tabIndex = { c -> cateTabs.indexOf(c).coerceAtLeast(0) },
+                            modifier = Modifier.fillMaxSize(),
+                            swipeState = cateSwipeState,
+                            pageStates = cateTabs,
+                        ) { cate ->
+                            val list = topicsForCate(cate)
+                            LazyColumn(
+                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 140.dp),
+                                // 1.192: 条目之间留出间距——否则两个相邻选中项的圆角高亮块会贴在一起、
+                                // 视觉上连成一片
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.fillMaxSize(),
+                            ) {
+                                items(list, key = { it.url }) { t ->
+                                    val isSelected = selected.any { it.url == t.url }
+                                    TopicPickRow(
+                                        topic = t,
+                                        isSelected = isSelected,
+                                        locked = onlyOneLeft && isSelected,
+                                        onToggle = { toggle(t) },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -489,7 +524,9 @@ private fun SelectedBar(
             .fillMaxWidth()
             // 1.197：裁剪边界退到 8dp，给首个/末个 chip 的浮起阴影留空间（内容仍从 16dp 起）
             .chipBarClip()
-            .padding(vertical = 8.dp)
+            // 1.415：总留白仍为 16dp，其中 10dp 分给每个玻璃 Tab 自身（上下各 5dp）——
+            // 玻璃落影 / 玻璃面不被滚动视口裁掉
+            .padding(vertical = 3.dp)
             .pointerInput(Unit) {
                 detectDragGesturesAfterLongPress(
                     onDragStart = { off ->
@@ -526,47 +563,55 @@ private fun SelectedBar(
     ) {
         itemsIndexed(selected, key = { _, t -> t.url }) { index, t ->
             val dragging = index == draggingIndex
-            Row(
+            val shape = RoundedCornerShape(999.dp)
+            // 1.415：玻璃 Tab 材质（与首页 / 专区一级频道条同源）——
+            // 白提亮玻璃面 + 统一描边 + 落影；拖动中抬高落影（仍为玻璃胶囊）。
+            Box(
                 Modifier
                     .zIndex(if (dragging) 1f else 0f)
                     .graphicsLayer { translationX = if (dragging) dragOffset else 0f }
                     .animateItem()
-                    .clip(RoundedCornerShape(999.dp))
-                    // 1.192c: 与顶部玻璃胶囊同源材质（拖动中仍保持 primaryContainer 反馈）
-                    .background(
-                        if (dragging) MaterialTheme.colorScheme.primaryContainer
-                        else if (dark) Color.White.copy(0.075f) else Color.Black.copy(0.045f)
-                    )
-                    .border(
-                        0.6.dp,
-                        if (dark) Color.White.copy(0.06f) else Color.Black.copy(0.03f),
-                        RoundedCornerShape(999.dp),
-                    )
-                    .clickable(enabled = removable) { onRemove(t) }
-                    .padding(start = 10.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .padding(vertical = 5.dp),
             ) {
-                AsyncImage(
-                    model = normalizeCover(t.logo),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(24.dp).clip(CircleShape),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    t.name,
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                )
-                Spacer(Modifier.width(2.dp))
-                Icon(
-                    Icons.Rounded.Close,
-                    contentDescription = "移除",
-                    modifier = Modifier.size(16.dp),
-                    tint = if (removable) MaterialTheme.colorScheme.onSurfaceVariant
-                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
-                )
+                Row(
+                    Modifier
+                        .liquidElevation(shape, dark, elevation = if (dragging) 10.dp else 5.dp)
+                        .topBarGlassSurface(
+                            dark = dark,
+                            shape = shape,
+                            tint = Color.White.copy(alpha = if (dark) 0.20f else 0.96f),
+                            blurDp = 10f,
+                            lensDp = 12f,
+                        )
+                        .clip(shape)
+                        .border(0.75.dp, topBarGlassBorder(dark), shape)
+                        .clickable(enabled = removable) { onRemove(t) }
+                        .padding(start = 10.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AsyncImage(
+                        model = normalizeCover(t.logo),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(24.dp).clip(CircleShape),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        t.name,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                    )
+                    Spacer(Modifier.width(2.dp))
+                    Icon(
+                        Icons.Rounded.Close,
+                        contentDescription = "移除",
+                        modifier = Modifier.size(16.dp),
+                        tint = if (removable) MaterialTheme.colorScheme.onSurfaceVariant
+                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
+                    )
+                }
             }
         }
     }

@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import com.java.myapplication.ui.components.HupuIcons
 import com.java.myapplication.ui.components.pressScale
 import com.java.myapplication.ui.components.rememberInstantPressScale
+import com.java.myapplication.ui.glass.LiquidGlassCapsule
 import com.java.myapplication.ui.glass.buttonBorder
 import com.java.myapplication.ui.glass.buttonFill
 import com.java.myapplication.ui.theme.isAppDarkTheme
@@ -212,20 +213,14 @@ internal fun ThreadHeader(
                 }),
         )
         // 1.223: 「编辑 / 删除」合并为一个玻璃胶囊（两个裸图标按钮，参考设计稿形态）
+        // 1.393：材质升级为与顶栏圆钮同源的液态玻璃胶囊（高光层 + 立体玻璃面）
         if (onEdit != null || onDelete != null) {
-            val dark = isAppDarkTheme()
-            Row(
+            LiquidGlassCapsule(
                 Modifier
                     .align(Alignment.CenterEnd)
                     // 1.223d: 去掉右侧 8dp 内缩——顶栏内容本身已带 16dp 横向留白，
                     // 再缩 8dp 就会比下方正文多缩 8dp（真机反馈「未和下方右对齐」）。
                     // 1.223j: 补落影——与返回按钮同源同参数（此前只有玻璃底、没有浮起感）。
-                    .liquidElevation(RoundedCornerShape(22.dp), dark)
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(buttonFill(dark))
-                    .border(0.6.dp, buttonBorder(dark), RoundedCornerShape(22.dp))
-                    .padding(2.dp),
-                verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (onDelete != null) ThreadTopAction(Icons.Rounded.Delete, "删除帖子", onDelete)
                 if (onEdit != null) ThreadTopAction(HupuIcons.Edit, "编辑帖子", onEdit)
