@@ -3,6 +3,6 @@
   "versionName": "1.209",
   "apkUrl": "https://github.com/Kanezikiiu/Huzai/releases/download/v1.209/huzai-1.209-release.apk",
   "releaseUrl": "https://github.com/Kanezikiiu/Huzai/releases/tag/v1.209",
-  "changelog": "· 功能优化:部分图标焕新\n· 功能优化:顶栏按钮、输入框、Tab栏美化，更好的点击效果，位于顶栏的控件在打开顶栏渐近模糊时可拥有更好的视觉效果;新增「灰」主题配色\n· 功能优化:更多的场景支持左右滑动切换\n· 功能优化:搜索结果页「选择专区」面板新增专区图标\n· 功能优化:NBA 数据统计与文字实录页面加载策略优化\n· 功能新增:关于页面增加Telegram交流群链接\n· 功能优化:优化了若干细节",
+  "changelog": "· 功能优化:部分图标焕新\n· 功能优化:顶栏按钮、输入框、Tab栏美化，更好的点击效果，位于顶栏的控件在打开顶栏渐进模糊时可拥有更好的视觉效果;新增「灰」主题配色\n· 功能优化:更多的场景支持左右滑动切换\n· 功能优化:搜索结果页「选择专区」面板新增专区图标\n· 功能优化:NBA 数据统计与文字实录页面加载策略优化\n· 功能新增:关于页面增加Telegram交流群链接\n· 功能优化:优化了若干细节",
   "forceUpdate": false
 }
